@@ -3,3 +3,4 @@
   community.docker.docker_compose_v2:
     project_src: "{{ mosquitto_service_dir }}"
     state: restarted
+  when: not (ansible_check_mode and mosquitto_service_dir_result is changed)

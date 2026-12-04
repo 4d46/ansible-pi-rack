@@ -20,6 +20,7 @@
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
     mode: "0750"
+  register: mosquitto_service_dir_result
 
 - name: Create Mosquitto config directory
   ansible.builtin.file:
@@ -105,7 +106,10 @@
     group: "{{ admin_user }}"
     mode: "0644"
 
+# On a first dry run the service directory only exists hypothetically, and
+# the compose module would fail looking for it.
 - name: Ensure Mosquitto is running
   community.docker.docker_compose_v2:
     project_src: "{{ mosquitto_service_dir }}"
     state: present
+  when: not (ansible_check_mode and mosquitto_service_dir_result is changed)
