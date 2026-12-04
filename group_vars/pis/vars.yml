@@ -57,4 +57,4 @@ es_image_tag: "8.19.26@sha256:d71769f4e1145dca3794a04ddcd67e12f1299048b3232025e5
 grafana_pdc_image_tag: "0.0.69@sha256:32332a5d4605598d091ecaec7f977c2aecf3bdb89fb424328b3062f6c5d40561"
 
 # renovate: datasource=docker depName=tailscale/tailscale
-tailscale_image_tag: "v1.104.4@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c"
+tailscale_image_tag: "v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
