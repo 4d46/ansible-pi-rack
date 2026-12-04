@@ -123,3 +123,6 @@
   community.docker.docker_compose_v2:
     project_src: "/home/{{ admin_user }}/services/homeassistant"
     state: present
+
+- name: Glow display sensors
+  ansible.builtin.import_tasks: glow.yml

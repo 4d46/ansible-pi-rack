@@ -1,0 +1,134 @@
+---
+# Glow display sensors, read from the local MQTT broker (roles/mosquitto).
+# The MQTT integration itself (broker 127.0.0.1, user homeassistant) is added
+# once in the HA UI: HA no longer accepts the broker connection in YAML.
+- name: Require the Glow display's device ID
+  ansible.builtin.assert:
+    that:
+      - glow_device_id is defined
+      - glow_device_id is match('^[0-9A-F]{12}$')
+    fail_msg: >-
+      Set glow_device_id in inventory.yml to the Glow display's 12-character
+      device ID in upper case (the ID in its MQTT topics, as shown in the
+      Glow app or on the display).
+    quiet: true
+
+# On a fresh install HA writes its default configuration.yaml on first start.
+# Creating the file ourselves would stop it doing that.
+- name: Wait for Home Assistant's configuration.yaml
+  ansible.builtin.wait_for:
+    path: "{{ homeassistant_config_dir }}/configuration.yaml"
+    timeout: 300
+  when: not ansible_check_mode
+
+- name: Create Home Assistant packages directory
+  ansible.builtin.file:
+    path: "{{ homeassistant_config_dir }}/packages"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+
+- name: Install packages, checking the YAML before restarting HA
+  block:
+    # configuration.yaml is otherwise edited by hand or the UI, so only a
+    # marked block is managed here. Don't add another 'homeassistant:' key.
+    - name: Load Home Assistant packages from packages/
+      ansible.builtin.blockinfile:
+        path: "{{ homeassistant_config_dir }}/configuration.yaml"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: packages (roles/homeassistant)"
+        block: |
+          homeassistant:
+            packages: !include_dir_named packages
+        backup: true
+      register: homeassistant_packages_include
+
+    - name: Deploy Glow display sensors
+      ansible.builtin.template:
+        src: glow.yaml.j2
+        dest: "{{ homeassistant_config_dir }}/packages/glow.yaml"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      register: homeassistant_glow_package
+
+    # HA's own checker, run inside the live container. It catches YAML errors,
+    # which would start HA in recovery mode. It does NOT validate MQTT
+    # entities; those are checked from HA's log after the restart below.
+    - name: Check Home Assistant config
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - homeassistant
+          - python
+          - -m
+          - homeassistant
+          - --script
+          - check_config
+          - --config
+          - /config
+      register: homeassistant_check_config
+      changed_when: false
+      failed_when: >-
+        homeassistant_check_config.rc != 0
+        or 'Failed config' in homeassistant_check_config.stdout
+      when: homeassistant_packages_include is changed or homeassistant_glow_package is changed
+
+  # A failed check leaves HA running on its old config. Remove the new package
+  # so a later restart (or reboot) doesn't load it either. The include line
+  # is harmless without it.
+  rescue:
+    - name: Remove the Glow sensors that failed the check
+      ansible.builtin.file:
+        path: "{{ homeassistant_config_dir }}/packages/glow.yaml"
+        state: absent
+
+    - name: Stop the play with the config check output
+      ansible.builtin.fail:
+        msg: >-
+          Home Assistant's config check failed, so the Glow sensors were
+          removed again and HA was not restarted.
+          {{ homeassistant_check_config.stdout_lines | default([]) | select('search', 'rror|nvalid|Failed') | list }}
+
+- name: Restart Home Assistant to load the sensors
+  community.docker.docker_compose_v2:
+    project_src: "{{ homeassistant_service_dir }}"
+    state: restarted
+  register: homeassistant_glow_restart
+  when: homeassistant_packages_include is changed or homeassistant_glow_package is changed
+
+# HA starts a fresh home-assistant.log on each start, so any MQTT error in it
+# comes from this restart. A bad sensor definition doesn't stop HA: it logs
+# an error and skips that sensor, so look for it rather than let it go missing.
+# (Nothing is logged until the MQTT integration has been added in the UI.)
+- name: Check the restarted HA for MQTT sensor errors
+  when: homeassistant_glow_restart is changed and not ansible_check_mode
+  block:
+    - name: Wait for Home Assistant to come back
+      ansible.builtin.wait_for:
+        port: 8123
+        timeout: 300
+
+    - name: Give MQTT time to set up its sensors
+      ansible.builtin.wait_for:
+        timeout: 30
+
+    - name: Read MQTT errors from the HA log
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -E
+          - 'ERROR .*\[homeassistant\.components\.mqtt'
+          - "{{ homeassistant_config_dir }}/home-assistant.log"
+      register: homeassistant_mqtt_errors
+      changed_when: false
+      failed_when: homeassistant_mqtt_errors.rc > 1
+
+    - name: Fail if any MQTT sensor was rejected
+      ansible.builtin.fail:
+        msg: >-
+          Home Assistant is running, but rejected some MQTT sensor
+          definitions, so those sensors are missing. Fix glow.yaml.j2 and
+          redeploy. {{ homeassistant_mqtt_errors.stdout_lines | map('truncate', 300) | list }}
+      when: homeassistant_mqtt_errors.stdout_lines | length > 0
