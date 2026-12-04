@@ -27,6 +27,10 @@
     - role: tls
       when: inventory_hostname in groups['tls_nodes']
 
+    # The Glow display's broker. Same host as HA, which connects over loopback.
+    - role: mosquitto
+      when: inventory_hostname in groups['homeassistant_nodes']
+
     - role: homeassistant
       when: inventory_hostname in groups['homeassistant_nodes']
 

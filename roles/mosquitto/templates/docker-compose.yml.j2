@@ -1,0 +1,20 @@
+services:
+  mosquitto:
+    image: {{ mosquitto_image }}
+    container_name: mosquitto
+    # Host network so the nftables rules on the host's input chain apply.
+    # A published port would go through Docker's own forwarding rules instead.
+    network_mode: host
+    user: "{{ mosquitto_uid }}:{{ mosquitto_uid }}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - {{ mosquitto_config_dir }}:/mosquitto/config:ro
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped

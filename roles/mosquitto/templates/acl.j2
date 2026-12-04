@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# Each user gets only what it needs. A leaked display password can publish
+# fake readings but can't read anything.
+user glow
+topic write glow/#
+
+# Read meter readings; write HA's own status and discovery topics.
+user homeassistant
+topic read glow/#
+topic readwrite homeassistant/#
