@@ -158,6 +158,37 @@ make deploy ARGS="--limit homeassistant_nodes -e ha_image_tag=<newer-tag> -e hom
 
 Both `-e` overrides exist only for that run, and nothing in git changes. `ha_image_tag` triggers the backup, and `-e` takes priority over the block's own `homeassistant_backup_file`, so `tar` fails just after HA is stopped. Expect the play to fail with "Pre-upgrade backup failed…", then check that `make versions` shows HA on its **old** tag with a fresh "Up" time. Use a tag you will upgrade to anyway, because the image is pulled before the backup step and stays on disk. HA is down for about 10–20 seconds.
 
+### Glow Display (Smart Meter Readings)
+A Hildebrand Glow display reads the smart meters and publishes live readings over MQTT. The `mosquitto` role runs a broker for it on the Home Assistant host, and the `homeassistant` role adds the sensors from `roles/homeassistant/templates/glow.yaml.j2`.
+
+```
+Glow display ──MQTT :1883──▶ Mosquitto ◀──127.0.0.1:1883── Home Assistant
+```
+
+**How it is locked down:**
+- No anonymous access. Each user can reach only its own topics (`acl.j2`). `glow` can only *publish* to `glow/#`, so a leaked display password can fake readings but can't read anything. `homeassistant` can read `glow/#`.
+- An nftables table (`pirack_mqtt`) drops port 1883 from everywhere except loopback and `glow_device_ip`, including the tailnet via the subnet router. It is loaded by `pirack-mqtt-firewall.service`, before Docker starts. Debian's own `nftables.service` stays disabled: its default config flushes the whole ruleset, which would wipe Docker's rules.
+- The broker runs as a non-root user with a read-only filesystem and no capabilities.
+- The display can't do TLS (and takes an IP address, not a hostname), so this is plain MQTT. The `glow` password crosses the LAN unencrypted. That is why its access is limited to publishing.
+
+**Setup:**
+1. Reserve an IP for the display on the router. Add `glow_device_ip` and `glow_device_id` to the Home Assistant host in `inventory.yml` (see `inventory.yml.example`), then `make inventory-push`.
+2. Add `mqtt-glow-password` and `mqtt-homeassistant-password` to the PiRack item in 1Password, and run `make deploy`.
+3. On the display (firmware 1.8.12 or later): **Settings → Metering → MQTT**. Enter the Home Assistant host's IP, port 1883, user `glow` with its password, and topic prefix `glow`.
+4. In Home Assistant: **Settings → Devices & services → Add integration → MQTT**. Broker `127.0.0.1`, port 1883, user `homeassistant`. The sensors appear under a *Glow display* device.
+5. **Settings → Dashboards → Energy:** use *Electricity import* and *Gas import* as the consumption sensors, and the unit-rate sensors as the price.
+
+**Checking it:**
+```bash
+# On the Home Assistant host: watch readings arrive. (-P puts the password in
+# the process list while it runs; fine for a quick check on a single-user host.)
+docker exec mosquitto mosquitto_sub -h 127.0.0.1 -u homeassistant -P '<password>' -t 'glow/#' -v
+# Packets dropped by the firewall (rises if anything else tries port 1883).
+sudo nft list table inet pirack_mqtt
+```
+
+Sensor values that would mislead the Energy dashboard become *unknown*: a total of 0 (the display sometimes sends one, and it would look like a meter reset) and a power reading of -8388.608 (the display's error value). Two checks guard a changed package. Before the restart, HA's own `check_config` catches YAML errors, which would start HA in recovery mode. If it fails, that run's changes are undone (the package, and the include block if that run added it) and the deploy stops, leaving HA running. `check_config` doesn't validate MQTT sensors, though: HA skips an invalid one and logs an error. So after the restart, the deploy reads the container's log from the moment of the restart onwards, and fails if MQTT rejected any sensor.
+
 ### Onboard Radios (Bluetooth / Wi-Fi)
 The rack is wired, so onboard Bluetooth and Wi-Fi are disabled on every Pi by default (`group_vars/pis/vars.yml`):
 
@@ -224,6 +255,7 @@ To roll back to timesyncd: revert the change and run `sudo apt install systemd-t
 - `roles/tailscale`: Tailscale subnet router and exit node configuration.
 - `roles/tls`: Let's Encrypt certificate issuance via Gandi DNS-01, with automatic renewal.
 - `roles/homeassistant`: Home Assistant container deployment.
+- `roles/mosquitto`: MQTT broker for the Glow display, with its firewall rules.
 - `.github/workflows/lint.yml`: CI linting via `ansible-lint`.
 
 ## License

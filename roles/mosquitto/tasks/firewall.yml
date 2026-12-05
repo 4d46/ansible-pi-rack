@@ -1,0 +1,48 @@
+---
+# Rules live in their own nftables table, loaded by their own unit. Debian's
+# nftables.service is deliberately left disabled: its default config starts
+# with 'flush ruleset', which would wipe Docker's rules on every boot.
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Create pi-rack firewall directory
+  ansible.builtin.file:
+    path: "{{ mosquitto_firewall_rules | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy MQTT firewall rules
+  ansible.builtin.template:
+    src: mqtt-firewall.nft.j2
+    dest: "{{ mosquitto_firewall_rules }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft --check --file %s
+  register: mosquitto_firewall_rules_file
+
+- name: Deploy MQTT firewall unit
+  ansible.builtin.template:
+    src: pirack-mqtt-firewall.service.j2
+    dest: "/etc/systemd/system/{{ mosquitto_firewall_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: mosquitto_firewall_unit_file
+
+# Applied straight away rather than by a handler, so the rules are in place
+# before the broker starts below. Reloading swaps the table atomically.
+- name: Apply MQTT firewall rules
+  ansible.builtin.systemd:
+    name: "{{ mosquitto_firewall_unit }}"
+    enabled: true
+    daemon_reload: "{{ mosquitto_firewall_unit_file is changed }}"
+    state: >-
+      {{ 'restarted' if mosquitto_firewall_unit_file is changed
+         else 'reloaded' if mosquitto_firewall_rules_file is changed
+         else 'started' }}
+  when: not (ansible_check_mode and mosquitto_firewall_unit_file is changed)

@@ -1,7 +1,7 @@
 services:
   homeassistant:
     image: {{ homeassistant_image }}
-    container_name: homeassistant
+    container_name: {{ homeassistant_container_name }}
     network_mode: host
     volumes:
       - /home/{{ admin_user }}/services/homeassistant/config:/config

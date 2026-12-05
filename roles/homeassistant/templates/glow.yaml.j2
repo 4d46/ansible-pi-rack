@@ -1,0 +1,135 @@
+# {{ ansible_managed }}
+# Edits here are overwritten on deploy.
+#
+# Hildebrand Glow display, publishing to the local Mosquitto broker
+# (roles/mosquitto). Energy is in kWh and power in kW, as the display sends
+# them. Two known quirks are handled in the templates:
+#  - totals occasionally arrive as 0, which would look like a meter reset and
+#    corrupt the Energy dashboard, so a 0 total becomes "unknown" instead;
+#  - power sometimes reads -8388.608 (an error value), also made "unknown".
+# A template that renders exactly "None" sets the sensor to unknown, so the
+# templates are kept on one line: any whitespace around it would defeat that.
+{% set glow_topic = 'glow/' ~ glow_device_id %}
+mqtt:
+  sensor:
+    # Electricity
+    - name: Electricity import
+      unique_id: glow_{{ glow_device_id | lower }}_electricity_import
+      state_topic: {{ glow_topic }}/SENSOR/electricitymeter
+      device_class: energy
+      state_class: total_increasing
+      unit_of_measurement: kWh
+      value_template: "{% raw %}{% set v = value_json.electricitymeter.energy['import'].cumulative | float(0) %}{{ v if v > 0 else 'None' }}{% endraw %}"
+      device: &glow_device
+        identifiers:
+          - glow_{{ glow_device_id | lower }}
+        name: Glow display
+        manufacturer: Hildebrand
+        model: Glow IHD
+
+    - name: Electricity import today
+      unique_id: glow_{{ glow_device_id | lower }}_electricity_import_today
+      state_topic: {{ glow_topic }}/SENSOR/electricitymeter
+      device_class: energy
+      state_class: total_increasing
+      unit_of_measurement: kWh
+      value_template: "{% raw %}{{ value_json.electricitymeter.energy['import'].day | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Electricity power
+      unique_id: glow_{{ glow_device_id | lower }}_electricity_power
+      state_topic: {{ glow_topic }}/SENSOR/electricitymeter
+      device_class: power
+      state_class: measurement
+      unit_of_measurement: kW
+      # Unknown if the display goes quiet, rather than showing a stale value.
+      expire_after: 300
+      value_template: "{% raw %}{% set p = value_json.electricitymeter.power.value | float(none) %}{{ 'None' if p is none or p <= -8388 else p }}{% endraw %}"
+      device: *glow_device
+
+    - name: Electricity unit rate
+      unique_id: glow_{{ glow_device_id | lower }}_electricity_unit_rate
+      state_topic: {{ glow_topic }}/SENSOR/electricitymeter
+      state_class: measurement
+      unit_of_measurement: GBP/kWh
+      value_template: "{% raw %}{{ value_json.electricitymeter.energy['import'].price.unitrate | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Electricity standing charge
+      unique_id: glow_{{ glow_device_id | lower }}_electricity_standing_charge
+      state_topic: {{ glow_topic }}/SENSOR/electricitymeter
+      device_class: monetary
+      unit_of_measurement: GBP
+      value_template: "{% raw %}{{ value_json.electricitymeter.energy['import'].price.standingcharge | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    # Gas. The meter reports energy (kWh); newer display firmware also sends
+    # the volume (m³) as on the meter's own display.
+    - name: Gas import
+      unique_id: glow_{{ glow_device_id | lower }}_gas_import
+      state_topic: {{ glow_topic }}/SENSOR/gasmeter
+      device_class: energy
+      state_class: total_increasing
+      unit_of_measurement: kWh
+      value_template: "{% raw %}{% set v = value_json.gasmeter.energy['import'].cumulative | float(0) %}{{ v if v > 0 else 'None' }}{% endraw %}"
+      device: *glow_device
+
+    - name: Gas import volume
+      unique_id: glow_{{ glow_device_id | lower }}_gas_import_volume
+      state_topic: {{ glow_topic }}/SENSOR/gasmeter
+      device_class: gas
+      state_class: total_increasing
+      unit_of_measurement: m³
+      value_template: "{% raw %}{% set v = value_json.gasmeter.energy['import'].get('cumulativevol') | float(0) %}{{ v if v > 0 else 'None' }}{% endraw %}"
+      device: *glow_device
+
+    - name: Gas import today
+      unique_id: glow_{{ glow_device_id | lower }}_gas_import_today
+      state_topic: {{ glow_topic }}/SENSOR/gasmeter
+      device_class: energy
+      state_class: total_increasing
+      unit_of_measurement: kWh
+      value_template: "{% raw %}{{ value_json.gasmeter.energy['import'].day | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Gas unit rate
+      unique_id: glow_{{ glow_device_id | lower }}_gas_unit_rate
+      state_topic: {{ glow_topic }}/SENSOR/gasmeter
+      state_class: measurement
+      unit_of_measurement: GBP/kWh
+      value_template: "{% raw %}{{ value_json.gasmeter.energy['import'].price.unitrate | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Gas standing charge
+      unique_id: glow_{{ glow_device_id | lower }}_gas_standing_charge
+      state_topic: {{ glow_topic }}/SENSOR/gasmeter
+      device_class: monetary
+      unit_of_measurement: GBP
+      value_template: "{% raw %}{{ value_json.gasmeter.energy['import'].price.standingcharge | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    # Display health
+    - name: Zigbee signal strength
+      unique_id: glow_{{ glow_device_id | lower }}_han_rssi
+      state_topic: {{ glow_topic }}/STATE
+      device_class: signal_strength
+      state_class: measurement
+      unit_of_measurement: dBm
+      entity_category: diagnostic
+      value_template: "{% raw %}{{ value_json.han.rssi | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Zigbee link quality
+      unique_id: glow_{{ glow_device_id | lower }}_han_lqi
+      state_topic: {{ glow_topic }}/STATE
+      state_class: measurement
+      entity_category: diagnostic
+      value_template: "{% raw %}{{ value_json.han.lqi | float(none) }}{% endraw %}"
+      device: *glow_device
+
+    - name: Firmware
+      unique_id: glow_{{ glow_device_id | lower }}_software
+      state_topic: {{ glow_topic }}/STATE
+      entity_category: diagnostic
+      value_template: "{% raw %}{{ value_json.software }}{% endraw %}"
+      device: *glow_device

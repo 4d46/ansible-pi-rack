@@ -14,3 +14,5 @@ vault_tls_hostname_fqdn: "{{ op://System Credentials/PiRack/hostname-fqdn }}"
 vault_le_email: "{{ op://System Credentials/PiRack/letsencrypt-email }}"
 
 
+vault_mqtt_glow_password: "{{ op://System Credentials/PiRack/mqtt-glow-password }}"
+vault_mqtt_homeassistant_password: "{{ op://System Credentials/PiRack/mqtt-homeassistant-password }}"

@@ -1,0 +1,17 @@
+---
+mosquitto_image: "eclipse-mosquitto:{{ mosquitto_image_tag }}"
+mosquitto_port: 1883
+
+# The image's own non-root user. The container runs as this user from the
+# start, so it never holds root, and the config files are owned by it.
+mosquitto_uid: 1883
+
+mosquitto_service_dir: "/home/{{ admin_user }}/services/mosquitto"
+mosquitto_config_dir: "{{ mosquitto_service_dir }}/config"
+
+# Plaintext passwords, kept root-only so a changed password can be detected and
+# re-hashed. Same pattern as the certbot credentials in /root/.secrets.
+mosquitto_secrets_dir: /root/.secrets/mosquitto
+
+mosquitto_firewall_rules: /etc/pirack/mqtt-firewall.nft
+mosquitto_firewall_unit: pirack-mqtt-firewall.service

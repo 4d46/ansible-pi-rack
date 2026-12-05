@@ -10,6 +10,11 @@ all:
         pi02:
           ansible_host: 192.168.1.51
           ansible_user: admin
+          # Glow display (on the Home Assistant host): its reserved IP, the only
+          # LAN address allowed to reach the MQTT broker, and its device ID as
+          # it appears in the MQTT topics (12 hex characters, upper case).
+          glow_device_ip: 192.168.1.60
+          glow_device_id: 0123456789AB
 
     # Functional Alias Groups
     elasticsearch_nodes:

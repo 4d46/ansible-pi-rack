@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+[Unit]
+Description=pi-rack firewall rules for the MQTT broker
+# Load before the network and Docker come up, so the port is never open.
+DefaultDependencies=no
+Before=network-pre.target docker.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft --file {{ mosquitto_firewall_rules }}
+ExecReload=/usr/sbin/nft --file {{ mosquitto_firewall_rules }}
+ExecStop=/usr/sbin/nft delete table inet pirack_mqtt
+
+[Install]
+WantedBy=sysinit.target

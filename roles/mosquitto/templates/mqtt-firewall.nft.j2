@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# Declaring then deleting the table makes this file safe to load repeatedly:
+# the whole file is one transaction, so the old rules are swapped out
+# atomically with no moment where the port is open.
+table inet pirack_mqtt
+delete table inet pirack_mqtt
+
+table inet pirack_mqtt {
+	chain input {
+		type filter hook input priority filter; policy accept;
+
+		# Home Assistant, on the same host.
+		tcp dport {{ mosquitto_port }} iifname "lo" accept
+		# The Glow display.
+		tcp dport {{ mosquitto_port }} ip saddr {{ glow_device_ip }} accept
+		# Everyone else, including the tailnet via the subnet router.
+		tcp dport {{ mosquitto_port }} counter drop
+	}
+}

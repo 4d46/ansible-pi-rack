@@ -3,6 +3,10 @@
 # backup check so both always agree on what "the new image" is.
 homeassistant_image: "ghcr.io/home-assistant/home-assistant:{{ ha_image_tag }}"
 
+homeassistant_container_name: homeassistant
+homeassistant_service_dir: "/home/{{ admin_user }}/services/homeassistant"
+homeassistant_config_dir: "{{ homeassistant_service_dir }}/config"
+
 # Cold copies of config/ taken automatically before an image change.
 homeassistant_backup_dir: "/home/{{ admin_user }}/services/homeassistant/pre-upgrade-backups"
 homeassistant_backup_keep: 5

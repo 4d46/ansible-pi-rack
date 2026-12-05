@@ -36,6 +36,12 @@ tls_hostname_fqdn: "{{ vault_tls_hostname_fqdn }}"
 tls_acme_email: "{{ vault_le_email }}"
 certbot_cert_dir: "/etc/letsencrypt/live/{{ tls_hostname_fqdn }}"
 
+# MQTT broker for the Glow display (roles/mosquitto). The display's IP and
+# device ID are per-site details, so they live in inventory.yml as
+# glow_device_ip and glow_device_id (see inventory.yml.example).
+mqtt_glow_password: "{{ vault_mqtt_glow_password }}"
+mqtt_homeassistant_password: "{{ vault_mqtt_homeassistant_password }}"
+
 # Container image tags
 # Every image is pinned here so git records exactly what runs on the rack.
 # Pins are "tag@sha256:digest": the tag is for humans, the digest is what Docker
@@ -58,3 +64,6 @@ grafana_pdc_image_tag: "0.0.69@sha256:32332a5d4605598d091ecaec7f977c2aecf3bdb89f
 
 # renovate: datasource=docker depName=tailscale/tailscale
 tailscale_image_tag: "v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
+
+# renovate: datasource=docker depName=eclipse-mosquitto
+mosquitto_image_tag: "2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
