@@ -124,5 +124,5 @@
     project_src: "/home/{{ admin_user }}/services/homeassistant"
     state: present
 
-- name: Glow display sensors
-  ansible.builtin.import_tasks: glow.yml
+- name: Packages (Glow display sensors)
+  ansible.builtin.import_tasks: packages.yml
