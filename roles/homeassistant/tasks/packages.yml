@@ -1,0 +1,222 @@
+---
+# YAML configuration managed alongside the UI's: packages in packages/ (the
+# Glow display's MQTT sensors and the Octopus prices) and Jinja macros in
+# custom_templates/, listed in homeassistant_config_files. HA is restarted to
+# load a change, but only after its own config check passes.
+#
+# The Glow sensors read the local MQTT broker (roles/mosquitto). The MQTT
+# integration itself (broker 127.0.0.1, user homeassistant) is added once in
+# the HA UI: HA no longer accepts the broker connection in YAML.
+- name: Require the Glow display's device ID
+  ansible.builtin.assert:
+    that:
+      - glow_device_id is defined
+      - glow_device_id is match('^[0-9A-F]{12}$')
+    fail_msg: >-
+      Set glow_device_id in inventory.yml to the Glow display's 12-character
+      device ID in upper case (the ID in its MQTT topics, as shown in the
+      Glow app or on the display).
+    quiet: true
+
+# The message names the fields but never prints their values: a tariff code
+# ends in the region letter.
+- name: Require the Octopus tariff details
+  ansible.builtin.assert:
+    that:
+      - octopus_electricity_tariff_code is match('^E-1R-[A-Z0-9-]+-[A-P]$')
+      - octopus_gas_tariff_code is match('^G-1R-[A-Z0-9-]+-[A-P]$')
+      - octopus_payment_method in ['DIRECT_DEBIT', 'NON_DIRECT_DEBIT']
+    fail_msg: >-
+      Set octopus-electricity-tariff-code (E-1R-<product>-<region>),
+      octopus-gas-tariff-code (G-1R-<product>-<region>) and
+      octopus-payment-method (DIRECT_DEBIT or NON_DIRECT_DEBIT) in the PiRack
+      item in 1Password. See README "Octopus prices".
+    quiet: true
+
+# On a fresh install HA writes its default configuration.yaml on first start.
+# Creating the file ourselves would stop it doing that.
+- name: Wait for Home Assistant's configuration.yaml
+  ansible.builtin.wait_for:
+    path: "{{ homeassistant_config_dir }}/configuration.yaml"
+    timeout: 300
+  when: not ansible_check_mode
+
+- name: Create Home Assistant packages and custom_templates directories
+  ansible.builtin.file:
+    path: "{{ homeassistant_config_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  loop:
+    - packages
+    - custom_templates
+
+- name: Install config files, checking them before restarting HA
+  block:
+    # configuration.yaml is otherwise edited by hand or the UI, so only a
+    # marked block is managed here. Don't add another 'homeassistant:' key.
+    - name: Load Home Assistant packages from packages/
+      ansible.builtin.blockinfile:
+        path: "{{ homeassistant_config_dir }}/configuration.yaml"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: packages (roles/homeassistant)"
+        block: |
+          homeassistant:
+            packages: !include_dir_named packages
+        backup: true
+      register: homeassistant_packages_include
+
+    # backup keeps the previous version of a changed file, so a failed check
+    # can put it back. HA ignores the backups: !include_dir_named loads only
+    # *.yaml, and custom_templates only *.jinja.
+    - name: Deploy packages and custom templates
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ homeassistant_config_dir }}/{{ item.dest }}"
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+        backup: true
+      loop: "{{ homeassistant_config_files }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      register: homeassistant_config_files_result
+
+    # HA's own checker, run inside the live container. It catches YAML and
+    # schema errors, which would start HA in recovery mode. It does NOT
+    # validate MQTT entities; those are checked from HA's log after the
+    # restart below.
+    - name: Check Home Assistant config
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ homeassistant_container_name }}"
+          - python
+          - -m
+          - homeassistant
+          - --script
+          - check_config
+          - --config
+          - /config
+      register: homeassistant_check_config
+      changed_when: false
+      failed_when: >-
+        homeassistant_check_config.rc != 0
+        or 'Failed config' in homeassistant_check_config.stdout
+      when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+
+  # A failed check leaves HA running on its old config. Undo this run's
+  # changes so a later restart (or reboot) doesn't load them either: put back
+  # the previous version of each changed file, remove each file this run
+  # added, and remove the include block too if this run is what added it
+  # (an existing block may be loading other packages, so that one stays).
+  rescue:
+    - name: Put back the previous version of each changed file
+      ansible.builtin.copy:
+        src: "{{ item.backup_file }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        owner: "{{ admin_user }}"
+        group: "{{ admin_user }}"
+        mode: "0644"
+      loop: >-
+        {{ homeassistant_config_files_result.results | default([])
+           | selectattr('changed') | selectattr('backup_file', 'defined') | list }}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Remove each file this run added
+      ansible.builtin.file:
+        path: "{{ item.dest }}"
+        state: absent
+      loop: >-
+        {{ homeassistant_config_files_result.results | default([])
+           | selectattr('changed') | rejectattr('backup_file', 'defined') | list }}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Remove the packages include if this run added it
+      ansible.builtin.blockinfile:
+        path: "{{ homeassistant_config_dir }}/configuration.yaml"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: packages (roles/homeassistant)"
+        state: absent
+      when: homeassistant_packages_include is defined and homeassistant_packages_include is changed
+
+    - name: Stop the play with the config check output
+      ansible.builtin.fail:
+        msg: >-
+          Home Assistant's config check failed, so this run's changes were
+          undone and HA was not restarted.
+          {{ homeassistant_check_config.stdout_lines | default([]) | select('search', 'rror|nvalid|Failed') | list }}
+
+  # After a pass, or after the rescue has put them back, the previous versions
+  # are no longer needed.
+  always:
+    - name: Remove the backups of the checked files
+      ansible.builtin.file:
+        path: "{{ item.backup_file }}"
+        state: absent
+      loop: "{{ homeassistant_config_files_result.results | default([]) | selectattr('backup_file', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.dest }}"
+
+# The post-restart check reads only log lines from after this moment, taken
+# from the host's clock (the one Docker timestamps logs with).
+- name: Note the time before restarting Home Assistant
+  ansible.builtin.command: date --utc +%Y-%m-%dT%H:%M:%SZ
+  register: homeassistant_restart_time
+  changed_when: false
+  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+
+- name: Restart Home Assistant to load the changes
+  community.docker.docker_compose_v2:
+    project_src: "{{ homeassistant_service_dir }}"
+    state: restarted
+  register: homeassistant_packages_restart
+  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+
+# A bad sensor definition doesn't stop HA: it logs an error and skips that
+# sensor, so look for the error rather than let the sensor go missing. Only
+# lines logged since the restart count, read from the container's output
+# rather than home-assistant.log, whose rotation is HA's own business.
+# (No MQTT lines are logged until the MQTT integration is added in the UI.)
+- name: Check the restarted HA for config and sensor errors
+  when: homeassistant_packages_restart is changed and not ansible_check_mode
+  block:
+    - name: Wait for Home Assistant to come back
+      ansible.builtin.wait_for:
+        port: 8123
+        timeout: 300
+
+    - name: Give the integrations time to set up their sensors
+      ansible.builtin.wait_for:
+        timeout: 30
+
+    - name: Read HA's log since the restart
+      ansible.builtin.command:
+        argv:
+          - docker
+          - logs
+          - --since
+          - "{{ homeassistant_restart_time.stdout }}"
+          - "{{ homeassistant_container_name }}"
+      register: homeassistant_log_since_restart
+      changed_when: false
+
+    # Errors from the integrations these files configure, from HA's config
+    # loader, and from template rendering. A rest error can also mean the
+    # Octopus API was briefly unreachable: if so, redeploying clears it.
+    # [.] rather than \. : backslashes don't survive YAML and Jinja intact.
+    - name: Fail if HA rejected or couldn't run part of the config
+      vars:
+        homeassistant_config_errors: >-
+          {{ (homeassistant_log_since_restart.stdout_lines + homeassistant_log_since_restart.stderr_lines)
+             | select('search', 'ERROR .*homeassistant[.](components[.](mqtt|rest|template)|config|helpers[.]template)') | list }}
+      ansible.builtin.fail:
+        msg: >-
+          Home Assistant is running, but logged errors from the managed
+          config, so some sensors may be missing or wrong. Fix the template
+          named in the error and redeploy.
+          {{ homeassistant_config_errors | map('truncate', 300) | list }}
+      when: homeassistant_config_errors | length > 0

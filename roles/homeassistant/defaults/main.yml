@@ -7,6 +7,17 @@ homeassistant_container_name: homeassistant
 homeassistant_service_dir: "/home/{{ admin_user }}/services/homeassistant"
 homeassistant_config_dir: "{{ homeassistant_service_dir }}/config"
 
+# Files rendered into HA's config directory: packages/ holds YAML
+# integrations (loaded via !include_dir_named), custom_templates/ holds Jinja
+# macros. All go through the same config check, rollback and log check.
+homeassistant_config_files:
+  - { src: glow.yaml.j2, dest: packages/glow.yaml }
+  - { src: octopus.yaml.j2, dest: packages/octopus.yaml }
+  - { src: octopus.jinja.j2, dest: custom_templates/octopus.jinja }
+
+# Octopus's public API: tariff prices need no account or key.
+homeassistant_octopus_api_base: https://api.octopus.energy
+
 # Cold copies of config/ taken automatically before an image change.
 homeassistant_backup_dir: "/home/{{ admin_user }}/services/homeassistant/pre-upgrade-backups"
 homeassistant_backup_keep: 5
