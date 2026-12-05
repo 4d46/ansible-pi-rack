@@ -4,6 +4,12 @@
 
 set -e
 
+# certbot runs every deploy hook for each renewed certificate. HA uses only
+# this one; run by hand (no RENEWED_LINEAGE), it restarts HA.
+if [ "${RENEWED_LINEAGE:-{{ certbot_cert_dir }}}" != "{{ certbot_cert_dir }}" ]; then
+  exit 0
+fi
+
 if command -v docker >/dev/null 2>&1; then
   if docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep -q "^homeassistant$"; then
     echo "Restarting homeassistant container to reload TLS certificate..."
