@@ -1,7 +1,7 @@
 services:
   mosquitto:
     image: {{ mosquitto_image }}
-    container_name: mosquitto
+    container_name: {{ mosquitto_container_name }}
     # Host network so the nftables rules on the host's input chain apply.
     # A published port would go through Docker's own forwarding rules instead.
     network_mode: host

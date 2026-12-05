@@ -10,11 +10,13 @@ table inet pirack_mqtt {
 	chain input {
 		type filter hook input priority filter; policy accept;
 
-		# Home Assistant, on the same host.
-		tcp dport {{ mosquitto_port }} iifname "lo" accept
-		# The Glow display.
-		tcp dport {{ mosquitto_port }} ip saddr {{ glow_device_ip }} accept
-		# Everyone else, including the tailnet via the subnet router.
-		tcp dport {{ mosquitto_port }} counter drop
+		# Home Assistant, and checks run on this host. Connections to the
+		# host's own LAN address also arrive on loopback.
+		tcp dport { {{ mosquitto_port }}, {{ mosquitto_tls_port }} } iifname "lo" accept
+		# The Glow display, over TLS only.
+		tcp dport {{ mosquitto_tls_port }} ip saddr {{ glow_device_ip }} accept
+		# Everyone else, including the tailnet via the subnet router. The
+		# plain port is also bound to loopback; this is the second layer.
+		tcp dport { {{ mosquitto_port }}, {{ mosquitto_tls_port }} } counter drop
 	}
 }

@@ -1,6 +1,10 @@
 ---
 mosquitto_image: "eclipse-mosquitto:{{ mosquitto_image_tag }}"
+mosquitto_container_name: mosquitto
+# Plain MQTT, bound to loopback for Home Assistant on the same host.
 mosquitto_port: 1883
+# MQTT over TLS, for the Glow display.
+mosquitto_tls_port: 8883
 
 # The image's own non-root user. The container runs as this user from the
 # start, so it never holds root, and the config files are owned by it.
@@ -8,6 +12,11 @@ mosquitto_uid: 1883
 
 mosquitto_service_dir: "/home/{{ admin_user }}/services/mosquitto"
 mosquitto_config_dir: "{{ mosquitto_service_dir }}/config"
+
+# The broker's own copy of the Let's Encrypt certificate and key. The originals
+# in /etc/letsencrypt are root-only, and the broker never runs as root.
+mosquitto_certs_dir: "{{ mosquitto_config_dir }}/certs"
+mosquitto_cert_hook: /etc/letsencrypt/renewal-hooks/deploy/mosquitto-restart
 
 # Plaintext passwords, kept root-only so a changed password can be detected and
 # re-hashed. Same pattern as the certbot credentials in /root/.secrets.
