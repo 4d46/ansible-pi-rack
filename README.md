@@ -187,7 +187,7 @@ docker exec mosquitto mosquitto_sub -h 127.0.0.1 -u homeassistant -P '<password>
 sudo nft list table inet pirack_mqtt
 ```
 
-Sensor values that would mislead the Energy dashboard become *unknown*: a total of 0 (the display sometimes sends one, and it would look like a meter reset) and a power reading of -8388.608 (the display's error value). Two checks guard a changed package. Before the restart, HA's own `check_config` catches YAML errors, which would start HA in recovery mode. If it fails, the package is removed again and the deploy stops, leaving HA running. `check_config` doesn't validate MQTT sensors, though: HA skips an invalid one and logs an error. So after the restart, the deploy reads HA's log and fails if MQTT rejected any sensor.
+Sensor values that would mislead the Energy dashboard become *unknown*: a total of 0 (the display sometimes sends one, and it would look like a meter reset) and a power reading of -8388.608 (the display's error value). Two checks guard a changed package. Before the restart, HA's own `check_config` catches YAML errors, which would start HA in recovery mode. If it fails, that run's changes are undone (the package, and the include block if that run added it) and the deploy stops, leaving HA running. `check_config` doesn't validate MQTT sensors, though: HA skips an invalid one and logs an error. So after the restart, the deploy reads the container's log from the moment of the restart onwards, and fails if MQTT rejected any sensor.
 
 ### Onboard Radios (Bluetooth / Wi-Fi)
 The rack is wired, so onboard Bluetooth and Wi-Fi are disabled on every Pi by default (`group_vars/pis/vars.yml`):

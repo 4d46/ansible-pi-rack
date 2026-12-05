@@ -60,7 +60,7 @@
         argv:
           - docker
           - exec
-          - homeassistant
+          - "{{ homeassistant_container_name }}"
           - python
           - -m
           - homeassistant
@@ -75,21 +75,37 @@
         or 'Failed config' in homeassistant_check_config.stdout
       when: homeassistant_packages_include is changed or homeassistant_glow_package is changed
 
-  # A failed check leaves HA running on its old config. Remove the new package
-  # so a later restart (or reboot) doesn't load it either. The include line
-  # is harmless without it.
+  # A failed check leaves HA running on its old config. Undo this run's
+  # changes so a later restart (or reboot) doesn't load them either: remove
+  # the package, and the include block too if this run is what added it (an
+  # existing block may be loading other packages, so that one stays).
   rescue:
     - name: Remove the Glow sensors that failed the check
       ansible.builtin.file:
         path: "{{ homeassistant_config_dir }}/packages/glow.yaml"
         state: absent
 
+    - name: Remove the packages include if this run added it
+      ansible.builtin.blockinfile:
+        path: "{{ homeassistant_config_dir }}/configuration.yaml"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK: packages (roles/homeassistant)"
+        state: absent
+      when: homeassistant_packages_include is defined and homeassistant_packages_include is changed
+
     - name: Stop the play with the config check output
       ansible.builtin.fail:
         msg: >-
-          Home Assistant's config check failed, so the Glow sensors were
-          removed again and HA was not restarted.
+          Home Assistant's config check failed, so this run's changes were
+          undone and HA was not restarted.
           {{ homeassistant_check_config.stdout_lines | default([]) | select('search', 'rror|nvalid|Failed') | list }}
+
+# The post-restart check reads only log lines from after this moment, taken
+# from the host's clock (the one Docker timestamps logs with).
+- name: Note the time before restarting Home Assistant
+  ansible.builtin.command: date --utc +%Y-%m-%dT%H:%M:%SZ
+  register: homeassistant_restart_time
+  changed_when: false
+  when: homeassistant_packages_include is changed or homeassistant_glow_package is changed
 
 - name: Restart Home Assistant to load the sensors
   community.docker.docker_compose_v2:
@@ -98,9 +114,10 @@
   register: homeassistant_glow_restart
   when: homeassistant_packages_include is changed or homeassistant_glow_package is changed
 
-# HA starts a fresh home-assistant.log on each start, so any MQTT error in it
-# comes from this restart. A bad sensor definition doesn't stop HA: it logs
-# an error and skips that sensor, so look for it rather than let it go missing.
+# A bad sensor definition doesn't stop HA: it logs an error and skips that
+# sensor, so look for the error rather than let the sensor go missing. Only
+# lines logged since the restart count, read from the container's output
+# rather than home-assistant.log, whose rotation is HA's own business.
 # (Nothing is logged until the MQTT integration has been added in the UI.)
 - name: Check the restarted HA for MQTT sensor errors
   when: homeassistant_glow_restart is changed and not ansible_check_mode
@@ -114,21 +131,27 @@
       ansible.builtin.wait_for:
         timeout: 30
 
-    - name: Read MQTT errors from the HA log
+    - name: Read HA's log since the restart
       ansible.builtin.command:
         argv:
-          - grep
-          - -E
-          - 'ERROR .*\[homeassistant\.components\.mqtt'
-          - "{{ homeassistant_config_dir }}/home-assistant.log"
-      register: homeassistant_mqtt_errors
+          - docker
+          - logs
+          - --since
+          - "{{ homeassistant_restart_time.stdout }}"
+          - "{{ homeassistant_container_name }}"
+      register: homeassistant_log_since_restart
       changed_when: false
-      failed_when: homeassistant_mqtt_errors.rc > 1
 
+    # Character classes ([[], [.]) rather than backslash escapes, which
+    # don't survive the trip through YAML and Jinja intact.
     - name: Fail if any MQTT sensor was rejected
+      vars:
+        homeassistant_mqtt_errors: >-
+          {{ (homeassistant_log_since_restart.stdout_lines + homeassistant_log_since_restart.stderr_lines)
+             | select('search', 'ERROR .*[[]homeassistant[.]components[.]mqtt') | list }}
       ansible.builtin.fail:
         msg: >-
           Home Assistant is running, but rejected some MQTT sensor
           definitions, so those sensors are missing. Fix glow.yaml.j2 and
-          redeploy. {{ homeassistant_mqtt_errors.stdout_lines | map('truncate', 300) | list }}
-      when: homeassistant_mqtt_errors.stdout_lines | length > 0
+          redeploy. {{ homeassistant_mqtt_errors | map('truncate', 300) | list }}
+      when: homeassistant_mqtt_errors | length > 0
