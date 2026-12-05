@@ -4,6 +4,8 @@
     that:
       - glow_device_ip is defined
       - glow_device_ip is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+      # The pattern alone would accept 999.999.999.999.
+      - glow_device_ip.split('.') | map('int') | select('le', 255) | list | length == 4
     fail_msg: >-
       Set glow_device_ip in inventory.yml to the Glow display's reserved IPv4
       address. Only that address may reach the MQTT port (see README).
