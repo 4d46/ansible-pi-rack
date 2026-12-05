@@ -84,6 +84,32 @@
   no_log: true
   register: tls_certbot_result
 
+- name: Check if the RSA certificate already exists
+  ansible.builtin.stat:
+    path: "{{ certbot_rsa_cert_dir }}/fullchain.pem"
+  register: tls_rsa_cert_stat
+  when: tls_rsa_certificate | bool
+
+# Its own lineage (--cert-name), so the ECDSA one is untouched and
+# 'certbot renew' renews both.
+- name: Issue the RSA certificate for the same name
+  ansible.builtin.command: >
+    certbot certonly
+    --authenticator dns-gandi
+    --dns-gandi-credentials {{ certbot_gandi_ini }}
+    --email {{ tls_acme_email }}
+    --no-eff-email
+    --agree-tos
+    --non-interactive
+    --cert-name {{ certbot_rsa_cert_name }}
+    --key-type rsa
+    --rsa-key-size 2048
+    -d {{ tls_hostname_fqdn }}
+  when:
+    - tls_rsa_certificate | bool
+    - not tls_rsa_cert_stat.stat.exists
+  changed_when: true
+  no_log: true
 
 - name: Deploy certbot renewal hook for Home Assistant
   ansible.builtin.template:

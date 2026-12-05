@@ -7,7 +7,7 @@
 # expired, and the display would stop connecting.
 set -euo pipefail
 
-src={{ certbot_cert_dir }}
+src={{ mosquitto_tls_source_dir }}
 dest={{ mosquitto_certs_dir }}
 
 # certbot runs every deploy hook for each renewed certificate. Run by hand

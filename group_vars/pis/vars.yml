@@ -35,6 +35,12 @@ certbot_gandi_ini: "{{ certbot_secrets_dir }}/gandi.ini"
 tls_hostname_fqdn: "{{ vault_tls_hostname_fqdn }}"
 tls_acme_email: "{{ vault_le_email }}"
 certbot_cert_dir: "/etc/letsencrypt/live/{{ tls_hostname_fqdn }}"
+# A second certificate for the same name, with an RSA key, for the Glow
+# display's broker. The display's TLS offers only ECDHE-RSA-AES128-GCM-SHA256,
+# which needs an RSA certificate; HA keeps the ECDSA one above.
+tls_rsa_certificate: "{{ inventory_hostname in groups['homeassistant_nodes'] }}"
+certbot_rsa_cert_name: "{{ tls_hostname_fqdn }}-rsa"
+certbot_rsa_cert_dir: "/etc/letsencrypt/live/{{ certbot_rsa_cert_name }}"
 
 # MQTT broker for the Glow display (roles/mosquitto). The display's IP and
 # device ID are per-site details, so they live in inventory.yml as

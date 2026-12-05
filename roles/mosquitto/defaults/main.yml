@@ -14,7 +14,9 @@ mosquitto_service_dir: "/home/{{ admin_user }}/services/mosquitto"
 mosquitto_config_dir: "{{ mosquitto_service_dir }}/config"
 
 # The broker's own copy of the Let's Encrypt certificate and key. The originals
-# in /etc/letsencrypt are root-only, and the broker never runs as root.
+# in /etc/letsencrypt are root-only, and the broker never runs as root. The
+# source is the host's RSA certificate: the Glow display can't use ECDSA.
+mosquitto_tls_source_dir: "{{ certbot_rsa_cert_dir }}"
 mosquitto_certs_dir: "{{ mosquitto_config_dir }}/certs"
 mosquitto_cert_hook: /etc/letsencrypt/renewal-hooks/deploy/mosquitto-restart
 
