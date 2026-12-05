@@ -1,0 +1,29 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# certbot deploy hook: after a renewal, give the broker its own copy of the
+# new certificate and key, then restart it to load them. The broker runs as
+# uid {{ mosquitto_uid }} and can't read /etc/letsencrypt, where the key is root-only.
+# Without this, the broker would keep serving the old certificate until it
+# expired, and the display would stop connecting.
+set -euo pipefail
+
+src={{ certbot_cert_dir }}
+dest={{ mosquitto_certs_dir }}
+
+# certbot runs every deploy hook for each renewed certificate. Run by hand
+# (no RENEWED_LINEAGE), it refreshes this one.
+if [ "${RENEWED_LINEAGE:-$src}" != "$src" ]; then
+  exit 0
+fi
+
+# install sets owner and mode as it writes, so the key is never readable by
+# anyone else; mv swaps each file in whole.
+for f in fullchain.pem privkey.pem; do
+  install -o {{ mosquitto_uid }} -g {{ mosquitto_uid }} -m 0600 "$src/$f" "$dest/$f.new"
+  mv "$dest/$f.new" "$dest/$f"
+done
+
+if [ -n "$(docker ps --quiet --filter 'name=^{{ mosquitto_container_name }}$')" ]; then
+  echo "Restarting {{ mosquitto_container_name }} to load the renewed certificate..."
+  docker restart {{ mosquitto_container_name }} >/dev/null
+fi

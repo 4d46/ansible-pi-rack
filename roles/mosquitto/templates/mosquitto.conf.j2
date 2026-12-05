@@ -1,11 +1,20 @@
 # {{ ansible_managed }}
-# Local broker for the Glow display. Home Assistant connects over loopback;
-# the firewall (mqtt-firewall.nft) admits only the display from the LAN.
-# The display can't do TLS, so this is plain MQTT: see README "Glow display".
-listener {{ mosquitto_port }}
+# Local broker for the Glow display. See README "Glow display".
 allow_anonymous false
 password_file /mosquitto/config/passwd
 acl_file /mosquitto/config/acl
+
+# Plain MQTT for Home Assistant on the same host. Bound to loopback, so
+# unencrypted MQTT never reaches the network.
+listener {{ mosquitto_port }} 127.0.0.1
+
+# MQTT over TLS for the Glow display, using the host's Let's Encrypt
+# certificate. The firewall (mqtt-firewall.nft) admits only the display.
+listener {{ mosquitto_tls_port }}
+certfile /mosquitto/config/certs/fullchain.pem
+keyfile /mosquitto/config/certs/privkey.pem
+# The minimum version: TLS 1.0 and 1.1 are deprecated (RFC 8996).
+tls_version tlsv1.2
 
 # Readings are live values; nothing needs to survive a restart.
 persistence false

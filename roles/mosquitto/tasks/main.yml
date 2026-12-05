@@ -11,6 +11,14 @@
       address. Only that address may reach the MQTT port (see README).
     quiet: true
 
+- name: Require the host's TLS certificate
+  ansible.builtin.assert:
+    that: inventory_hostname in groups['tls_nodes']
+    fail_msg: >-
+      The display connects over TLS with the host's Let's Encrypt certificate.
+      Add {{ inventory_hostname }} to tls_nodes in inventory.yml.
+    quiet: true
+
 # Firewall first, so the broker is never reachable without it.
 - name: Set up the MQTT port firewall
   ansible.builtin.import_tasks: firewall.yml
@@ -31,6 +39,15 @@
     owner: "{{ mosquitto_uid }}"
     group: "{{ mosquitto_uid }}"
     mode: "0750"
+
+- name: Create Mosquitto certificate directory
+  ansible.builtin.file:
+    path: "{{ mosquitto_certs_dir }}"
+    state: directory
+    owner: "{{ mosquitto_uid }}"
+    group: "{{ mosquitto_uid }}"
+    mode: "0700"
+  register: mosquitto_certs_dir_result
 
 - name: Create Mosquitto secrets directory
   ansible.builtin.file:
@@ -99,6 +116,40 @@
     group: "{{ mosquitto_uid }}"
     mode: "0600"
   when: not ansible_check_mode or mosquitto_passwd_hashed.stat.exists
+
+- name: Check for the host's certificate
+  ansible.builtin.stat:
+    path: "{{ certbot_cert_dir }}/fullchain.pem"
+  register: mosquitto_le_cert
+
+# Copied on every run as well as by the renewal hook, so a missed hook is
+# repaired by the next deploy. diff is off so --diff can't print the key.
+# Skipped only in a dry run where the certificate or directory doesn't exist
+# yet (a first run): the tls role would have issued it for real.
+- name: Give the broker its own copy of the certificate and key
+  ansible.builtin.copy:
+    src: "{{ certbot_cert_dir }}/{{ item }}"
+    dest: "{{ mosquitto_certs_dir }}/{{ item }}"
+    remote_src: true
+    owner: "{{ mosquitto_uid }}"
+    group: "{{ mosquitto_uid }}"
+    mode: "0600"
+  loop:
+    - fullchain.pem
+    - privkey.pem
+  diff: false
+  notify: Restart mosquitto
+  when: >-
+    not ansible_check_mode
+    or (mosquitto_le_cert.stat.exists and mosquitto_certs_dir_result is not changed)
+
+- name: Deploy certbot hook that refreshes the broker's certificate
+  ansible.builtin.template:
+    src: mosquitto-restart.j2
+    dest: "{{ mosquitto_cert_hook }}"
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Deploy Mosquitto Compose file
   ansible.builtin.template:
