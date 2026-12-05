@@ -1,0 +1,29 @@
+#jinja2: variable_start_string:'[[', variable_end_string:']]', block_start_string:'[%', block_end_string:'%]', comment_start_string:'[#', comment_end_string:'#]'
+{#- [[ ansible_managed ]]. Edits here are overwritten on deploy.
+
+  octopus_price(entity_id, payment_method): the price in force now, in GBP,
+  from the 'results' attribute of an Octopus rate schedule (see
+  packages/octopus.yaml), or '' if no published rate covers now.
+
+  Octopus gives rates in pence including VAT, each valid from valid_from up
+  to (not including) valid_to, which is null for a rate with no end date
+  yet. Variable tariffs list a direct-debit and a non-direct-debit rate for
+  each period; Agile and fixed tariffs give one with payment_method null,
+  which applies whatever the payment method. If periods overlap (a new rate
+  published while an open-ended one is still listed), the latest start wins.
+-#}
+{%- macro octopus_price(entity_id, payment_method) -%}
+  {%- set t = now() -%}
+  {%- set ns = namespace(start=none, pence=none) -%}
+  {%- for r in state_attr(entity_id, 'results') or [] -%}
+    {%- if r.payment_method in [none, payment_method] and r.valid_from -%}
+      {%- set start = as_datetime(r.valid_from) -%}
+      {%- set end = as_datetime(r.valid_to) if r.valid_to else none -%}
+      {%- if start <= t and (end is none or t < end) and (ns.start is none or start > ns.start) -%}
+        {%- set ns.start = start -%}
+        {%- set ns.pence = r.value_inc_vat -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- (ns.pence / 100) | round(6) if ns.pence is number else '' -}}
+{%- endmacro -%}

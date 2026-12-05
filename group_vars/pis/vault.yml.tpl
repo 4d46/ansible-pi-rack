@@ -16,3 +16,6 @@ vault_le_email: "{{ op://System Credentials/PiRack/letsencrypt-email }}"
 
 vault_mqtt_glow_password: "{{ op://System Credentials/PiRack/mqtt-glow-password }}"
 vault_mqtt_homeassistant_password: "{{ op://System Credentials/PiRack/mqtt-homeassistant-password }}"
+vault_octopus_electricity_tariff_code: "{{ op://System Credentials/PiRack/octopus-electricity-tariff-code }}"
+vault_octopus_gas_tariff_code: "{{ op://System Credentials/PiRack/octopus-gas-tariff-code }}"
+vault_octopus_payment_method: "{{ op://System Credentials/PiRack/octopus-payment-method }}"

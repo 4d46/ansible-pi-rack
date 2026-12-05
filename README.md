@@ -178,7 +178,7 @@ Glow display ──MQTT over TLS :8883──▶ Mosquitto ◀──127.0.0.1:188
 2. Add `mqtt-glow-password` and `mqtt-homeassistant-password` to the PiRack item in 1Password, and run `make deploy`.
 3. On the display (firmware 1.8.12 or later): **Settings → Metering → MQTT**. Enter `mqtts://` and the certificate's hostname, port 8883, user `glow` with its password, and topic prefix `glow`.
 4. In Home Assistant: **Settings → Devices & services → Add integration → MQTT**. Broker `127.0.0.1`, port 1883, user `homeassistant`. The sensors appear under a *Glow display* device.
-5. **Settings → Dashboards → Energy:** use *Electricity import* and *Gas import* as the consumption sensors, and the unit-rate sensors as the price.
+5. **Settings → Dashboards → Energy:** use *Electricity import* and *Gas import* (kWh) as the consumption sensors, *Electricity power* as the power sensor, and the *Octopus … unit rate* sensors as the prices (see [Octopus Prices](#octopus-prices-energy-dashboard-costs)).
 
 **Checking it:**
 ```bash
@@ -193,7 +193,32 @@ openssl s_client -connect <hostname>:8883 -servername <hostname> -verify_return_
 sudo nft list table inet pirack_mqtt
 ```
 
-Sensor values that would mislead the Energy dashboard become *unknown*: a total of 0 (the display sometimes sends one, and it would look like a meter reset) and a power reading of -8388.608 (the display's error value). Two checks guard a changed package. Before the restart, HA's own `check_config` catches YAML errors, which would start HA in recovery mode. If it fails, that run's changes are undone (the package, and the include block if that run added it) and the deploy stops, leaving HA running. `check_config` doesn't validate MQTT sensors, though: HA skips an invalid one and logs an error. So after the restart, the deploy reads the container's log from the moment of the restart onwards, and fails if MQTT rejected any sensor.
+Sensor values that would mislead the Energy dashboard become *unknown*: a total of 0 (the display sometimes sends one, and it would look like a meter reset) and a power reading of -8388.608 (the display's error value). Two checks guard every change to the HA files Ansible manages (`homeassistant_config_files`: the Glow and Octopus packages, and the Octopus macro). Before the restart, HA's own `check_config` catches YAML and schema errors, which would start HA in recovery mode. If it fails, that run's changes are undone (each changed file goes back to its previous version, a new one is removed, and the include block is removed if that run added it) and the deploy stops, leaving HA running. `check_config` doesn't validate MQTT sensors, though: HA skips an invalid one and logs an error. So after the restart, the deploy reads the container's log from the moment of the restart onwards, and fails on errors from the MQTT, REST or template integrations, template rendering, or HA's config loader.
+
+### Octopus Prices (Energy Dashboard Costs)
+The `homeassistant` role adds the current Octopus Energy prices as sensors, from Octopus's public API (`roles/homeassistant/templates/octopus.yaml.j2`). Prices need no account or API key. The Energy dashboard uses them to cost usage, so variable tariffs such as Agile (half-hourly prices) are costed at the price in force at the time. The smart meter's own rate, as the Glow display reports it, doesn't follow those tariffs.
+
+```
+Octopus API ──hourly──▶ schedule ──▶ schedule cache ──every minute──▶ price now
+                       (REST)      (keeps the last good copy)    (octopus_price macro)
+```
+
+- **Sensors:** *Octopus electricity unit rate* and *Octopus gas unit rate* (GBP/kWh), and the two standing charges (GBP per day). Prices come from Octopus in pence including VAT; the sensors are in pounds.
+- **Choosing the rate:** the `octopus_price` macro (`octopus.jinja.j2`, deployed to `custom_templates/`) picks the published rate covering now for your payment method. Variable tariffs list a direct-debit and a non-direct-debit rate; Agile and fixed tariffs list one, which applies to both. A rate ends exactly at its `valid_to`, so half-hourly prices change on time.
+- **Outages:** a failed fetch makes the REST sensor unavailable and drops its rates, so a trigger-based template sensor keeps the last good copy. It survives restarts, so pricing continues through an API outage for as long as the published rates last (about a day for Agile, indefinitely for a rate with no end date). Once no rate covers now, the price sensor is *unavailable* rather than wrong, and the Energy dashboard stops costing until a fetch succeeds.
+- **History:** the schedules and caches are excluded from the recorder, so the database doesn't store their rate lists every time they change.
+
+**Setup:** add three fields to the PiRack item in 1Password, then `make deploy`. They are personal (a tariff code ends in your region letter), so they live in 1Password, not the repo or `inventory.yml`.
+
+| Field | Example | Where to find it |
+|---|---|---|
+| `octopus-electricity-tariff-code` | `E-1R-<product>-<region>` | Your Octopus account, or via the account API |
+| `octopus-gas-tariff-code` | `G-1R-<product>-<region>` | As above |
+| `octopus-payment-method` | `DIRECT_DEBIT` or `NON_DIRECT_DEBIT` | How you pay |
+
+If the website doesn't show the tariff codes, the account API does: `GET /v1/accounts/<account number>/` (with your API key) lists each meter's agreements with their tariff codes and dates. That needs a key, so use it only to look the codes up; HA never needs it. When a tariff changes (a new fix, or a move to Agile), update the field and redeploy.
+
+In **Settings → Dashboards → Energy**, set each fuel's cost to *Use an entity with current price* and choose its *Octopus … unit rate* sensor. The Energy dashboard has no field for standing charges, so its costs leave them out.
 
 ### Onboard Radios (Bluetooth / Wi-Fi)
 The rack is wired, so onboard Bluetooth and Wi-Fi are disabled on every Pi by default (`group_vars/pis/vars.yml`):
@@ -260,7 +285,7 @@ To roll back to timesyncd: revert the change and run `sudo apt install systemd-t
 - `roles/elasticsearch`: Elasticsearch and Grafana PDC Agent deployment.
 - `roles/tailscale`: Tailscale subnet router and exit node configuration.
 - `roles/tls`: Let's Encrypt certificate issuance via Gandi DNS-01 (plus an RSA certificate for the Glow display's broker), with automatic renewal.
-- `roles/homeassistant`: Home Assistant container deployment.
+- `roles/homeassistant`: Home Assistant container deployment, with YAML packages for the Glow display sensors and Octopus prices.
 - `roles/mosquitto`: MQTT broker for the Glow display, with its TLS listener, firewall rules and certificate renewal hook.
 - `.github/workflows/lint.yml`: CI linting via `ansible-lint`.
 

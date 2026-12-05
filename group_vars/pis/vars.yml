@@ -48,6 +48,13 @@ certbot_rsa_cert_dir: "/etc/letsencrypt/live/{{ certbot_rsa_cert_name }}"
 mqtt_glow_password: "{{ vault_mqtt_glow_password }}"
 mqtt_homeassistant_password: "{{ vault_mqtt_homeassistant_password }}"
 
+# Octopus Energy prices for Home Assistant (roles/homeassistant). Tariff codes
+# end in the region letter, so they come from 1Password with the payment
+# method (DIRECT_DEBIT or NON_DIRECT_DEBIT). See README "Octopus prices".
+octopus_electricity_tariff_code: "{{ vault_octopus_electricity_tariff_code }}"
+octopus_gas_tariff_code: "{{ vault_octopus_gas_tariff_code }}"
+octopus_payment_method: "{{ vault_octopus_payment_method }}"
+
 # Container image tags
 # Every image is pinned here so git records exactly what runs on the rack.
 # Pins are "tag@sha256:digest": the tag is for humans, the digest is what Docker

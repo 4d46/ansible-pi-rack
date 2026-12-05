@@ -1,7 +1,7 @@
 ---
 # YAML configuration managed alongside the UI's: packages in packages/ (the
-# Glow display's MQTT sensors) and Jinja macros in custom_templates/,
-# listed in homeassistant_config_files. HA is restarted to
+# Glow display's MQTT sensors and the Octopus prices) and Jinja macros in
+# custom_templates/, listed in homeassistant_config_files. HA is restarted to
 # load a change, but only after its own config check passes.
 #
 # The Glow sensors read the local MQTT broker (roles/mosquitto). The MQTT
@@ -16,6 +16,21 @@
       Set glow_device_id in inventory.yml to the Glow display's 12-character
       device ID in upper case (the ID in its MQTT topics, as shown in the
       Glow app or on the display).
+    quiet: true
+
+# The message names the fields but never prints their values: a tariff code
+# ends in the region letter.
+- name: Require the Octopus tariff details
+  ansible.builtin.assert:
+    that:
+      - octopus_electricity_tariff_code is match('^E-1R-[A-Z0-9-]+-[A-P]$')
+      - octopus_gas_tariff_code is match('^G-1R-[A-Z0-9-]+-[A-P]$')
+      - octopus_payment_method in ['DIRECT_DEBIT', 'NON_DIRECT_DEBIT']
+    fail_msg: >-
+      Set octopus-electricity-tariff-code (E-1R-<product>-<region>),
+      octopus-gas-tariff-code (G-1R-<product>-<region>) and
+      octopus-payment-method (DIRECT_DEBIT or NON_DIRECT_DEBIT) in the PiRack
+      item in 1Password. See README "Octopus prices".
     quiet: true
 
 # On a fresh install HA writes its default configuration.yaml on first start.
@@ -190,7 +205,8 @@
       changed_when: false
 
     # Errors from the integrations these files configure, from HA's config
-    # loader, and from template rendering.
+    # loader, and from template rendering. A rest error can also mean the
+    # Octopus API was briefly unreachable: if so, redeploying clears it.
     # [.] rather than \. : backslashes don't survive YAML and Jinja intact.
     - name: Fail if HA rejected or couldn't run part of the config
       vars:

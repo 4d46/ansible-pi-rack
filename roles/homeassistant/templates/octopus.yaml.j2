@@ -1,0 +1,83 @@
+#jinja2: variable_start_string:'[[', variable_end_string:']]', block_start_string:'[%', block_end_string:'%]', comment_start_string:'[#', comment_end_string:'#]'
+# [[ ansible_managed ]]
+# Edits here are overwritten on deploy.
+#
+# Octopus Energy prices, from Octopus's public API (no account or key needed).
+# The first line switches Ansible's delimiters to double square brackets
+# and bracket-percent, so HA's own templates pass through untouched.
+#
+# For each price there are three sensors:
+#  1. "... schedule": a REST sensor fetching the published rates, from an hour
+#     ago onwards (Agile publishes up to 23:00 the next day). Its state is the
+#     number of rates; the rates are in its 'results' attribute.
+#  2. "... schedule cache": keeps the last good copy of those rates. A failed
+#     fetch makes the REST sensor unavailable, and that drops its attributes;
+#     the cache keeps pricing going through an API outage, and is restored
+#     when HA restarts.
+#  3. The price in force now (octopus_price in custom_templates/octopus.jinja),
+#     re-evaluated every minute, so half-hourly prices change on time. With no
+#     rate covering now, it is unavailable rather than wrong, and HA's
+#     Energy dashboard skips that time instead of costing it at a stale price.
+# The schedules and caches are kept out of the recorder: their rate lists would
+# otherwise be stored every time they change, for no use.
+[% set feeds = [] %]
+[% for fuel, code in [('electricity', octopus_electricity_tariff_code), ('gas', octopus_gas_tariff_code)] %]
+[%   for key, label, endpoint, scan in [('unit_rate', 'unit rate', 'standard-unit-rates', 3600), ('standing_charge', 'standing charge', 'standing-charges', 21600)] %]
+[%     set _ = feeds.append({'fuel': fuel, 'code': code, 'product': code | regex_replace('^[EG]-1R-(.+)-[A-P]$', '\\1'), 'key': key, 'label': label, 'endpoint': endpoint, 'scan': scan, 'id': 'octopus_' ~ fuel ~ '_' ~ key}) %]
+[%   endfor %]
+[% endfor %]
+recorder:
+  exclude:
+    entity_globs:
+      - sensor.octopus_*_schedule
+      - sensor.octopus_*_schedule_cache
+
+rest:
+[% for f in feeds %]
+  - resource_template: "[[ homeassistant_octopus_api_base ]]/v1/products/[[ f.product ]]/[[ f.fuel ]]-tariffs/[[ f.code ]]/[[ f.endpoint ]]/?page_size=1500&period_from={{ (utcnow() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+    scan_interval: [[ f.scan ]]
+    timeout: 30
+    sensor:
+      - name: Octopus [[ f.fuel ]] [[ f.label ]] schedule
+        unique_id: [[ f.id ]]_schedule
+        value_template: "{{ value_json.results | count }}"
+        json_attributes:
+          - results
+[% endfor %]
+
+template:
+[% for f in feeds %]
+  - trigger:
+      - trigger: state
+        entity_id: sensor.[[ f.id ]]_schedule
+      # The first fetch completes while HA is still setting up, before the
+      # trigger above is listening, so also copy once HA has started.
+      - trigger: homeassistant
+        event: start
+      # And on a timer, as a backstop.
+      - trigger: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: template
+        value_template: "{{ (state_attr('sensor.[[ f.id ]]_schedule', 'results') or []) | count > 0 }}"
+    sensor:
+      - name: Octopus [[ f.fuel ]] [[ f.label ]] schedule cache
+        unique_id: [[ f.id ]]_schedule_cache
+        state: "{{ state_attr('sensor.[[ f.id ]]_schedule', 'results') | count }}"
+        attributes:
+          results: "{{ state_attr('sensor.[[ f.id ]]_schedule', 'results') }}"
+[% endfor %]
+  - sensor:
+[% for f in feeds %]
+      - name: Octopus [[ f.fuel ]] [[ f.label ]]
+        unique_id: [[ f.id ]]
+[%   if f.key == 'unit_rate' %]
+        unit_of_measurement: GBP/kWh
+        state_class: measurement
+[%   else %]
+        device_class: monetary
+        unit_of_measurement: GBP
+[%   endif %]
+        state: "{% from 'octopus.jinja' import octopus_price %}{{ octopus_price('sensor.[[ f.id ]]_schedule_cache', '[[ octopus_payment_method ]]') }}"
+        availability: "{% from 'octopus.jinja' import octopus_price %}{{ octopus_price('sensor.[[ f.id ]]_schedule_cache', '[[ octopus_payment_method ]]') != '' }}"
+[% endfor %]
