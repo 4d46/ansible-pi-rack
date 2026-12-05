@@ -162,19 +162,21 @@ Both `-e` overrides exist only for that run, and nothing in git changes. `ha_ima
 A Hildebrand Glow display reads the smart meters and publishes live readings over MQTT. The `mosquitto` role runs a broker for it on the Home Assistant host, and the `homeassistant` role adds the sensors from `roles/homeassistant/templates/glow.yaml.j2`.
 
 ```
-Glow display ──MQTT :1883──▶ Mosquitto ◀──127.0.0.1:1883── Home Assistant
+Glow display ──MQTT over TLS :8883──▶ Mosquitto ◀──127.0.0.1:1883── Home Assistant
 ```
 
 **How it is locked down:**
 - No anonymous access. Each user can reach only its own topics (`acl.j2`). `glow` can only *publish* to `glow/#`, so a leaked display password can fake readings but can't read anything. `homeassistant` can read `glow/#`.
-- An nftables table (`pirack_mqtt`) drops port 1883 from everywhere except loopback and `glow_device_ip`, including the tailnet via the subnet router. It is loaded by `pirack-mqtt-firewall.service`, before Docker starts. Debian's own `nftables.service` stays disabled: its default config flushes the whole ruleset, which would wipe Docker's rules.
+- The display connects over TLS on port 8883, using the host's Let's Encrypt certificate (from the `tls` role), so the `glow` password and the readings are encrypted on the LAN. Plain MQTT on 1883 is bound to loopback, for Home Assistant only.
+- An nftables table (`pirack_mqtt`) drops ports 1883 and 8883 from everywhere except loopback, and admits only `glow_device_ip` to 8883. That includes the tailnet via the subnet router. It is loaded by `pirack-mqtt-firewall.service`, before Docker starts. Debian's own `nftables.service` stays disabled: its default config flushes the whole ruleset, which would wipe Docker's rules.
 - The broker runs as a non-root user with a read-only filesystem and no capabilities.
-- The display can't do TLS (and takes an IP address, not a hostname), so this is plain MQTT. The `glow` password crosses the LAN unencrypted. That is why its access is limited to publishing.
+- The broker can't read `/etc/letsencrypt`, where the key is root-only, so it gets its own copy (owned by its user, `0600`). Each deploy refreshes the copy, and a certbot deploy hook (`mosquitto-restart`) does it after every renewal and restarts the broker; the display reconnects within seconds. Without the hook the broker would keep the old certificate until it expired.
+- The display must use the name on the certificate, and your local DNS must resolve that name to the host's LAN address. If DNS fails, readings stop until it is back.
 
 **Setup:**
-1. Reserve an IP for the display on the router. Add `glow_device_ip` and `glow_device_id` to the Home Assistant host in `inventory.yml` (see `inventory.yml.example`), then `make inventory-push`.
+1. The host must be in `tls_nodes`, so it has a certificate. Reserve an IP for the display on the router. Add `glow_device_ip` and `glow_device_id` to the Home Assistant host in `inventory.yml` (see `inventory.yml.example`), then `make inventory-push`.
 2. Add `mqtt-glow-password` and `mqtt-homeassistant-password` to the PiRack item in 1Password, and run `make deploy`.
-3. On the display (firmware 1.8.12 or later): **Settings → Metering → MQTT**. Enter the Home Assistant host's IP, port 1883, user `glow` with its password, and topic prefix `glow`.
+3. On the display (firmware 1.8.12 or later): **Settings → Metering → MQTT**. Enter `mqtts://` and the certificate's hostname, port 8883, user `glow` with its password, and topic prefix `glow`.
 4. In Home Assistant: **Settings → Devices & services → Add integration → MQTT**. Broker `127.0.0.1`, port 1883, user `homeassistant`. The sensors appear under a *Glow display* device.
 5. **Settings → Dashboards → Energy:** use *Electricity import* and *Gas import* as the consumption sensors, and the unit-rate sensors as the price.
 
@@ -183,7 +185,10 @@ Glow display ──MQTT :1883──▶ Mosquitto ◀──127.0.0.1:1883── H
 # On the Home Assistant host: watch readings arrive. (-P puts the password in
 # the process list while it runs; fine for a quick check on a single-user host.)
 docker exec mosquitto mosquitto_sub -h 127.0.0.1 -u homeassistant -P '<password>' -t 'glow/#' -v
-# Packets dropped by the firewall (rises if anything else tries port 1883).
+# The certificate the display sees (from the host itself; the firewall drops
+# other machines). Expect 'Verify return code: 0 (ok)'.
+openssl s_client -connect <hostname>:8883 -servername <hostname> -verify_return_error </dev/null
+# Packets dropped by the firewall (rises if anything else tries 1883 or 8883).
 sudo nft list table inet pirack_mqtt
 ```
 
@@ -255,7 +260,7 @@ To roll back to timesyncd: revert the change and run `sudo apt install systemd-t
 - `roles/tailscale`: Tailscale subnet router and exit node configuration.
 - `roles/tls`: Let's Encrypt certificate issuance via Gandi DNS-01, with automatic renewal.
 - `roles/homeassistant`: Home Assistant container deployment.
-- `roles/mosquitto`: MQTT broker for the Glow display, with its firewall rules.
+- `roles/mosquitto`: MQTT broker for the Glow display, with its TLS listener, firewall rules and certificate renewal hook.
 - `.github/workflows/lint.yml`: CI linting via `ansible-lint`.
 
 ## License
