@@ -8,8 +8,9 @@ acl_file /mosquitto/config/acl
 # unencrypted MQTT never reaches the network.
 listener {{ mosquitto_port }} 127.0.0.1
 
-# MQTT over TLS for the Glow display, using the host's Let's Encrypt
-# certificate. The firewall (mqtt-firewall.nft) admits only the display.
+# MQTT over TLS for the Glow display, using the host's RSA Let's Encrypt
+# certificate: the display offers only ECDHE-RSA-AES128-GCM-SHA256.
+# The firewall (mqtt-firewall.nft) admits only the display.
 listener {{ mosquitto_tls_port }}
 certfile /mosquitto/config/certs/fullchain.pem
 keyfile /mosquitto/config/certs/privkey.pem

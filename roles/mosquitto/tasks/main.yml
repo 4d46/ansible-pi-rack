@@ -11,12 +11,15 @@
       address. Only that address may reach the MQTT port (see README).
     quiet: true
 
-- name: Require the host's TLS certificate
+- name: Require the host's RSA certificate
   ansible.builtin.assert:
-    that: inventory_hostname in groups['tls_nodes']
+    that:
+      - inventory_hostname in groups['tls_nodes']
+      - tls_rsa_certificate | bool
     fail_msg: >-
-      The display connects over TLS with the host's Let's Encrypt certificate.
-      Add {{ inventory_hostname }} to tls_nodes in inventory.yml.
+      The display connects over TLS and can only use an RSA certificate.
+      Add {{ inventory_hostname }} to tls_nodes in inventory.yml, and set
+      tls_rsa_certificate for it (see group_vars/pis/vars.yml).
     quiet: true
 
 # Firewall first, so the broker is never reachable without it.
@@ -117,18 +120,18 @@
     mode: "0600"
   when: not ansible_check_mode or mosquitto_passwd_hashed.stat.exists
 
-- name: Check for the host's certificate
+- name: Check for the host's RSA certificate
   ansible.builtin.stat:
-    path: "{{ certbot_cert_dir }}/fullchain.pem"
+    path: "{{ mosquitto_tls_source_dir }}/fullchain.pem"
   register: mosquitto_le_cert
 
 # Copied on every run as well as by the renewal hook, so a missed hook is
 # repaired by the next deploy. diff is off so --diff can't print the key.
 # Skipped only in a dry run where the certificate or directory doesn't exist
-# yet (a first run): the tls role would have issued it for real.
+# yet: the tls role would have issued the certificate for real.
 - name: Give the broker its own copy of the certificate and key
   ansible.builtin.copy:
-    src: "{{ certbot_cert_dir }}/{{ item }}"
+    src: "{{ mosquitto_tls_source_dir }}/{{ item }}"
     dest: "{{ mosquitto_certs_dir }}/{{ item }}"
     remote_src: true
     owner: "{{ mosquitto_uid }}"
