@@ -167,14 +167,20 @@
   ansible.builtin.command: date --utc +%Y-%m-%dT%H:%M:%SZ
   register: homeassistant_restart_time
   changed_when: false
-  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+  when: >-
+    homeassistant_packages_include is changed
+    or homeassistant_config_files_result is changed
+    or homeassistant_custom_components_result is changed
 
 - name: Restart Home Assistant to load the changes
   community.docker.docker_compose_v2:
     project_src: "{{ homeassistant_service_dir }}"
     state: restarted
   register: homeassistant_packages_restart
-  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+  when: >-
+    homeassistant_packages_include is changed
+    or homeassistant_config_files_result is changed
+    or homeassistant_custom_components_result is changed
 
 # A bad sensor definition doesn't stop HA: it logs an error and skips that
 # sensor, so look for the error rather than let the sensor go missing. Only
@@ -205,18 +211,23 @@
       changed_when: false
 
     # Errors from the integrations these files configure, from HA's config
-    # loader, and from template rendering. A rest error can also mean the
-    # Octopus API was briefly unreachable: if so, redeploying clears it.
+    # and integration loaders, from template rendering, and from the custom
+    # integrations. A rest error can also mean the Octopus API was briefly
+    # unreachable, and a custom integration's error that its cloud service
+    # was: if so, redeploying clears it.
     # [.] rather than \. : backslashes don't survive YAML and Jinja intact.
     - name: Fail if HA rejected or couldn't run part of the config
       vars:
         homeassistant_config_errors: >-
           {{ (homeassistant_log_since_restart.stdout_lines + homeassistant_log_since_restart.stderr_lines)
-             | select('search', 'ERROR .*homeassistant[.](components[.](mqtt|rest|template)|config|helpers[.]template)') | list }}
+             | select('search', 'ERROR .*(homeassistant[.](components[.](mqtt|rest|template)|config|loader|helpers[.]template)'
+                                  ~ '|custom_components[.](' ~ homeassistant_custom_components | map(attribute='name') | join('|') ~ '))')
+             | list }}
       ansible.builtin.fail:
         msg: >-
           Home Assistant is running, but logged errors from the managed
-          config, so some sensors may be missing or wrong. Fix the template
-          named in the error and redeploy.
+          config or a custom integration, so some sensors may be missing or
+          wrong. Fix what the error names and redeploy (or pin a custom
+          integration back to its previous version).
           {{ homeassistant_config_errors | map('truncate', 300) | list }}
       when: homeassistant_config_errors | length > 0

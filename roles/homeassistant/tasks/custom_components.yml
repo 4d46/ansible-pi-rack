@@ -1,0 +1,123 @@
+---
+# Custom integrations (homeassistant_custom_components), each from a pinned
+# GitHub release tag whose source archive must match a pinned sha256. The
+# archive is checked before it is unpacked, and unpacked outside config/
+# before it is copied in, so a failed download or a bad archive leaves the
+# installed version untouched. HA is restarted to load a change by the
+# restart in packages.yml, which runs after this.
+#
+# Adding the integration (signing in to its account) is done once in the HA
+# UI; its credentials are stored by HA, not here.
+- name: Require a pinned version and checksum for each custom integration
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z0-9_]+$')
+      - item.repo is match('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+      - item.version is match('^[A-Za-z0-9_.-]+$')
+      - item.sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      Each entry in homeassistant_custom_components needs name (the
+      integration's domain), repo (owner/name on GitHub), version (a release
+      tag) and sha256 (of that tag's source archive, 64 hex digits).
+    quiet: true
+  loop: "{{ homeassistant_custom_components }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create the custom integration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  loop:
+    - "{{ homeassistant_config_dir }}/custom_components"
+    - "{{ homeassistant_custom_components_src_dir }}"
+
+# get_url checks the checksum before moving the download into place, so a
+# mismatch fails here and leaves no archive behind. An archive already on
+# disk with the right checksum isn't downloaded again.
+- name: Download each custom integration's release archive
+  ansible.builtin.get_url:
+    url: "https://github.com/{{ item.repo }}/archive/refs/tags/{{ item.version }}.tar.gz"
+    dest: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}.tar.gz"
+    checksum: "sha256:{{ item.sha256 }}"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0644"
+  loop: "{{ homeassistant_custom_components }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.version }}"
+
+# Only custom_components/<name>/ is taken from the archive, without its
+# tests. It is unpacked to a temporary directory and renamed when complete,
+# so an interrupted unpack is never mistaken for a finished one. tar fails
+# if the archive has no such integration (a wrong name or repo).
+- name: Unpack each custom integration
+  ansible.builtin.shell: |
+    set -eu
+    rm -rf "$dir.tmp"
+    mkdir "$dir.tmp"
+    tar --extract --gzip --file "$archive" --directory "$dir.tmp" \
+      --no-same-owner --strip-components=3 --exclude=tests \
+      --wildcards "*/custom_components/$name/*"
+    mv "$dir.tmp" "$dir"
+  args:
+    creates: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}"
+  environment:
+    name: "{{ item.name }}"
+    archive: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}.tar.gz"
+    dir: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}"
+  loop: "{{ homeassistant_custom_components }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.version }}"
+
+# In check mode a version not yet downloaded has nothing to compare, so the
+# copy below is skipped for it (the download above already reports it).
+- name: Check which unpacked integrations are present
+  ansible.builtin.stat:
+    path: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}"
+  register: homeassistant_custom_components_unpacked
+  loop: "{{ homeassistant_custom_components }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.version }}"
+
+# rsync makes config/custom_components/<name> exactly match the release,
+# removing files a release dropped. Python's __pycache__ (written by HA) is
+# left alone, so an unchanged release reports no change. In check mode it
+# runs with --dry-run, reporting what it would change.
+- name: Install each custom integration
+  ansible.builtin.command:
+    argv: >-
+      {{ ['rsync', '--recursive', '--links', '--perms', '--delete', '--checksum',
+          '--itemize-changes', '--exclude=__pycache__',
+          '--chown=' ~ admin_user ~ ':' ~ admin_user, '--chmod=D755,F644']
+         + (['--dry-run'] if ansible_check_mode else [])
+         + [item.stat.path ~ '/', homeassistant_config_dir ~ '/custom_components/' ~ item.item.name ~ '/'] }}
+  check_mode: false
+  register: homeassistant_custom_components_result
+  changed_when: homeassistant_custom_components_result.stdout_lines | length > 0
+  when: item.stat.exists
+  loop: "{{ homeassistant_custom_components_unpacked.results }}"
+  loop_control:
+    label: "{{ item.item.name }} {{ item.item.version }}"
+
+# Earlier versions' archives and unpacked copies are no longer needed.
+- name: Find superseded custom integration downloads
+  ansible.builtin.find:
+    paths: "{{ homeassistant_custom_components_src_dir }}"
+    file_type: any
+    excludes: >-
+      {{ homeassistant_custom_components
+         | map(attribute='name') | zip(homeassistant_custom_components | map(attribute='version'))
+         | map('join', '-') | map('regex_replace', '$', '*') | list }}
+  register: homeassistant_custom_components_superseded
+
+- name: Remove superseded custom integration downloads
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ homeassistant_custom_components_superseded.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
