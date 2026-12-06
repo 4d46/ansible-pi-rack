@@ -18,6 +18,22 @@ homeassistant_config_files:
 # Octopus's public API: tariff prices need no account or key.
 homeassistant_octopus_api_base: https://api.octopus.energy
 
+# Custom integrations, installed into config/custom_components/<name> from
+# the source archive of a GitHub release tag. Each runs inside HA with access
+# to everything HA holds, so each is pinned to a tag and to the sha256 of that
+# tag's archive: a moved tag or altered archive fails the deploy before
+# anything is installed. To upgrade, read the changes between the two tags,
+# then update version and sha256 together (README "Custom Integrations").
+homeassistant_custom_components:
+  - name: andersen_ev
+    repo: HA-AndersenEV/hassio-andersen-ev
+    version: v0.18.1
+    sha256: 11a232ea7310e4ec295f2f58e1068dbae90014b4e8b9778572a9b28e5d48b1e7
+
+# Downloaded archives and their unpacked integrations, kept outside config/
+# so HA never sees a half-unpacked copy.
+homeassistant_custom_components_src_dir: "{{ homeassistant_service_dir }}/custom-components-src"
+
 # Cold copies of config/ taken automatically before an image change.
 homeassistant_backup_dir: "/home/{{ admin_user }}/services/homeassistant/pre-upgrade-backups"
 homeassistant_backup_keep: 5

@@ -220,6 +220,27 @@ If the website doesn't show the tariff codes, the account API does: `GET /v1/acc
 
 In **Settings → Dashboards → Energy**, set each fuel's cost to *Use an entity with current price* and choose its *Octopus … unit rate* sensor. The Energy dashboard has no field for standing charges, so its costs leave them out.
 
+### Custom Integrations
+The `homeassistant` role installs the custom integrations listed in `homeassistant_custom_components` (`roles/homeassistant/defaults/main.yml`) into `config/custom_components/`, instead of HACS. A custom integration runs inside HA with access to everything HA holds (tokens, other integrations' credentials, history), so a malicious or compromised update could read all of it. Each one is therefore pinned to a release tag **and** to the sha256 of that tag's source archive. If GitHub serves anything else, because the tag moved or the archive changed, the download fails its checksum and the deploy stops before anything is installed.
+
+| Integration | Repo | For |
+|---|---|---|
+| `andersen_ev` | [HA-AndersenEV/hassio-andersen-ev](https://github.com/HA-AndersenEV/hassio-andersen-ev) | Andersen EV charger: energy, power, charging status and controls, via Andersen's Konnect cloud |
+
+**How it's installed:** the archive is downloaded to `services/homeassistant/custom-components-src/` and checked. Only `custom_components/<name>/` is unpacked from it, without its tests, and then copied in with `rsync --delete`, so files a release drops are removed too. HA restarts only when the installed files change. After the restart, the deploy checks HA's log for errors from the integration, as it does for the managed config.
+
+**Setup (Andersen EV):** after `make deploy`, go to **Settings → Devices & services → Add integration → Andersen EV** and sign in with your Andersen account. HA stores that password in `.storage/core.config_entries`, as it does for every integration, and so it is also in HA's backups. Give the account a unique password, kept in 1Password. HA can then start and stop charging, so anyone with an HA admin login can too. To show the charger in **Settings → Dashboards → Energy**, add its total energy sensor (kWh) under *Individual devices*.
+
+**Upgrading:**
+1. Read the changes between the pinned tag and the new one: `https://github.com/<repo>/compare/<old>...<new>`.
+2. Hash the new tag's archive, and change `version` and `sha256` together in a PR:
+   ```bash
+   curl -fsSL https://github.com/<repo>/archive/refs/tags/<new>.tar.gz | shasum -a 256
+   ```
+3. Run `make deploy`. If the new release logs errors, the deploy fails and names them. Put the previous `version` and `sha256` back and redeploy to roll back.
+
+The integration's Python requirements must already be in the HA image (HA 2026.12 includes them for this one), or HA installs them from PyPI on every start without a pinned version. Check before adding an integration. Taking an entry out of the list doesn't uninstall it. Remove the integration in the HA UI first, then delete its `custom_components/<name>` directory.
+
 ### Onboard Radios (Bluetooth / Wi-Fi)
 The rack is wired, so onboard Bluetooth and Wi-Fi are disabled on every Pi by default (`group_vars/pis/vars.yml`):
 

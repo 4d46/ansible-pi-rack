@@ -124,5 +124,8 @@
     project_src: "/home/{{ admin_user }}/services/homeassistant"
     state: present
 
+- name: Custom integrations (Andersen EV)
+  ansible.builtin.import_tasks: custom_components.yml
+
 - name: Packages (Glow display sensors, Octopus prices)
   ansible.builtin.import_tasks: packages.yml

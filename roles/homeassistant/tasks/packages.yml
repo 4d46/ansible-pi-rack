@@ -167,14 +167,20 @@
   ansible.builtin.command: date --utc +%Y-%m-%dT%H:%M:%SZ
   register: homeassistant_restart_time
   changed_when: false
-  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+  when: >-
+    homeassistant_packages_include is changed
+    or homeassistant_config_files_result is changed
+    or homeassistant_custom_components_result is changed
 
 - name: Restart Home Assistant to load the changes
   community.docker.docker_compose_v2:
     project_src: "{{ homeassistant_service_dir }}"
     state: restarted
   register: homeassistant_packages_restart
-  when: homeassistant_packages_include is changed or homeassistant_config_files_result is changed
+  when: >-
+    homeassistant_packages_include is changed
+    or homeassistant_config_files_result is changed
+    or homeassistant_custom_components_result is changed
 
 # A bad sensor definition doesn't stop HA: it logs an error and skips that
 # sensor, so look for the error rather than let the sensor go missing. Only
@@ -204,19 +210,34 @@
       register: homeassistant_log_since_restart
       changed_when: false
 
-    # Errors from the integrations these files configure, from HA's config
-    # loader, and from template rendering. A rest error can also mean the
-    # Octopus API was briefly unreachable: if so, redeploying clears it.
-    # [.] rather than \. : backslashes don't survive YAML and Jinja intact.
+    # Errors from the integrations this role manages (the ones these files
+    # configure, and the custom integrations), from HA's config and
+    # integration loaders, and from template rendering. Setup errors
+    # (config_entries, setup) count only when they name a managed
+    # integration: another integration failing to set up, say a cloud
+    # service that is down, is not this deploy's doing. A rest error can also
+    # mean the Octopus API was briefly unreachable, and a custom
+    # integration's error that its cloud service was: if so, redeploying
+    # clears it. [.] rather than \. and [^a-z_] rather than \b: backslashes
+    # don't survive YAML and Jinja intact.
     - name: Fail if HA rejected or couldn't run part of the config
       vars:
+        homeassistant_managed_domains: >-
+          {{ (['mqtt', 'rest', 'template'] + homeassistant_custom_components | map(attribute='name') | list) | join('|') }}
+        homeassistant_error_patterns:
+          - "homeassistant[.]components[.]({{ homeassistant_managed_domains }})[].]"
+          - "custom_components[.]({{ homeassistant_managed_domains }})[].]"
+          - "homeassistant[.](config|loader|helpers[.]template)[]]"
+          - "homeassistant[.](config_entries|setup)[]] .*[ '](({{ homeassistant_managed_domains }}))([^a-z_]|$)"
         homeassistant_config_errors: >-
           {{ (homeassistant_log_since_restart.stdout_lines + homeassistant_log_since_restart.stderr_lines)
-             | select('search', 'ERROR .*homeassistant[.](components[.](mqtt|rest|template)|config|helpers[.]template)') | list }}
+             | select('search', 'ERROR .*(' ~ homeassistant_error_patterns | join('|') ~ ')')
+             | list }}
       ansible.builtin.fail:
         msg: >-
           Home Assistant is running, but logged errors from the managed
-          config, so some sensors may be missing or wrong. Fix the template
-          named in the error and redeploy.
+          config or a custom integration, so some sensors may be missing or
+          wrong. Fix what the error names and redeploy (or pin a custom
+          integration back to its previous version).
           {{ homeassistant_config_errors | map('truncate', 300) | list }}
       when: homeassistant_config_errors | length > 0
