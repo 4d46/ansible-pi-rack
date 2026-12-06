@@ -24,21 +24,31 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: Create the custom integration directories
+- name: Create the custom integrations directory
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ homeassistant_config_dir }}/custom_components"
     state: directory
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
     mode: "0755"
-  loop:
-    - "{{ homeassistant_config_dir }}/custom_components"
-    - "{{ homeassistant_custom_components_src_dir }}"
+
+- name: Create the custom integration download directory
+  ansible.builtin.file:
+    path: "{{ homeassistant_custom_components_src_dir }}"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  register: homeassistant_custom_components_src
 
 # get_url checks the checksum before moving the download into place, so a
 # mismatch fails here and leaves no archive behind. An archive already on
-# disk with the right checksum isn't downloaded again.
+# disk with the right checksum isn't downloaded again. In check mode on a
+# host with no download directory yet (the task above only reports it), there
+# is nowhere to compare against, so this is skipped: the directory's change
+# already shows that a first install would happen.
 - name: Download each custom integration's release archive
+  when: not (ansible_check_mode and homeassistant_custom_components_src is changed)
   ansible.builtin.get_url:
     url: "https://github.com/{{ item.repo }}/archive/refs/tags/{{ item.version }}.tar.gz"
     dest: "{{ homeassistant_custom_components_src_dir }}/{{ item.name }}-{{ item.version }}.tar.gz"
