@@ -210,18 +210,28 @@
       register: homeassistant_log_since_restart
       changed_when: false
 
-    # Errors from the integrations these files configure, from HA's config
-    # and integration loaders, from template rendering, and from the custom
-    # integrations. A rest error can also mean the Octopus API was briefly
-    # unreachable, and a custom integration's error that its cloud service
-    # was: if so, redeploying clears it.
-    # [.] rather than \. : backslashes don't survive YAML and Jinja intact.
+    # Errors from the integrations this role manages (the ones these files
+    # configure, and the custom integrations), from HA's config and
+    # integration loaders, and from template rendering. Setup errors
+    # (config_entries, setup) count only when they name a managed
+    # integration: another integration failing to set up, say a cloud
+    # service that is down, is not this deploy's doing. A rest error can also
+    # mean the Octopus API was briefly unreachable, and a custom
+    # integration's error that its cloud service was: if so, redeploying
+    # clears it. [.] rather than \. and [^a-z_] rather than \b: backslashes
+    # don't survive YAML and Jinja intact.
     - name: Fail if HA rejected or couldn't run part of the config
       vars:
+        homeassistant_managed_domains: >-
+          {{ (['mqtt', 'rest', 'template'] + homeassistant_custom_components | map(attribute='name') | list) | join('|') }}
+        homeassistant_error_patterns:
+          - "homeassistant[.]components[.]({{ homeassistant_managed_domains }})[].]"
+          - "custom_components[.]({{ homeassistant_managed_domains }})[].]"
+          - "homeassistant[.](config|loader|helpers[.]template)[]]"
+          - "homeassistant[.](config_entries|setup)[]] .*[ '](({{ homeassistant_managed_domains }}))([^a-z_]|$)"
         homeassistant_config_errors: >-
           {{ (homeassistant_log_since_restart.stdout_lines + homeassistant_log_since_restart.stderr_lines)
-             | select('search', 'ERROR .*(homeassistant[.](components[.](mqtt|rest|template)|config|loader|helpers[.]template)'
-                                  ~ '|custom_components[.](' ~ homeassistant_custom_components | map(attribute='name') | join('|') ~ '))')
+             | select('search', 'ERROR .*(' ~ homeassistant_error_patterns | join('|') ~ ')')
              | list }}
       ansible.builtin.fail:
         msg: >-
