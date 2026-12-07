@@ -70,7 +70,7 @@ octopus_payment_method: "{{ vault_octopus_payment_method }}"
 ha_image_tag: "2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6"
 
 # renovate: datasource=docker depName=docker.elastic.co/elasticsearch/elasticsearch
-es_image_tag: "8.19.26@sha256:d71769f4e1145dca3794a04ddcd67e12f1299048b3232025e55feda799904a5d"
+es_image_tag: "9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17"
 
 # renovate: datasource=docker depName=grafana/pdc-agent
 grafana_pdc_image_tag: "0.0.69@sha256:32332a5d4605598d091ecaec7f977c2aecf3bdb89fb424328b3062f6c5d40561"
