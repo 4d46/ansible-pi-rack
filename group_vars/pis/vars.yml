@@ -73,7 +73,7 @@ ha_image_tag: "2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c
 es_image_tag: "8.19.26@sha256:d71769f4e1145dca3794a04ddcd67e12f1299048b3232025e55feda799904a5d"
 
 # renovate: datasource=docker depName=grafana/pdc-agent
-grafana_pdc_image_tag: "0.0.69@sha256:32332a5d4605598d091ecaec7f977c2aecf3bdb89fb424328b3062f6c5d40561"
+grafana_pdc_image_tag: "0.0.72@sha256:c457095a77f4272c255d7a1c267283621d88ca32bfbd29172ab1f12daa8e8d53"
 
 # renovate: datasource=docker depName=tailscale/tailscale
 tailscale_image_tag: "v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c"
