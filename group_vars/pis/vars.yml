@@ -67,7 +67,7 @@ octopus_payment_method: "{{ vault_octopus_payment_method }}"
 # freezes at whatever was first pulled with no record of which version that is.
 
 # renovate: datasource=docker depName=ghcr.io/home-assistant/home-assistant
-ha_image_tag: "2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6"
+ha_image_tag: "2026.12.2@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d"
 
 # renovate: datasource=docker depName=docker.elastic.co/elasticsearch/elasticsearch
 es_image_tag: "8.19.26@sha256:d71769f4e1145dca3794a04ddcd67e12f1299048b3232025e55feda799904a5d"
