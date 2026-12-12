@@ -1,0 +1,74 @@
+---
+# Removes everything install.yml adds. Runs on every deploy for hosts that
+# shouldn't have Docker, so each step is a no-op once Docker is gone.
+
+- name: Check whether Docker is installed
+  ansible.builtin.stat:
+    path: /usr/bin/docker
+  register: docker_binary
+
+# Removing Docker deletes /var/lib/docker: every container, image and volume.
+# A host that runs services and was added to k3s_nodes by mistake must not be
+# wiped, so any container at all (running or stopped) stops the play here.
+- name: List Docker containers
+  ansible.builtin.command:
+    argv: [docker, ps, --all, --quiet]
+  register: docker_containers
+  check_mode: false
+  changed_when: false
+  when: docker_binary.stat.exists
+
+- name: Refuse to remove Docker while it has containers
+  ansible.builtin.assert:
+    that: docker_containers.stdout | trim | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }} has {{ docker_containers.stdout_lines | length }}
+      Docker container(s), and removing Docker would delete them and their
+      data. Move or delete them first, or take this host out of k3s_nodes.
+    quiet: true
+  when: docker_binary.stat.exists
+
+# The packages' own removal scripts stop docker and containerd. No autoremove:
+# it would also take dependencies such as iptables that other software uses.
+- name: Purge Docker packages
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+      # Not installed by name: apt adds it as a recommendation of docker-ce.
+      - docker-ce-rootless-extras
+    state: absent
+    purge: true
+  # Docker sets the FORWARD chain's policy to DROP and adds its own chains.
+  # Nothing persists them, so a reboot is what clears them.
+  notify: Reboot system
+
+- name: Remove Docker's apt source and signing key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/sources.list.d/docker.sources
+    - /etc/apt/sources.list.d/docker.list
+    - /etc/apt/keyrings/docker.asc
+
+# /var/lib/containerd belongs to Docker's containerd.io package. k3s keeps
+# its own containerd state under /var/lib/rancher, which this doesn't touch.
+- name: Remove Docker's configuration and data
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/docker
+    - /var/lib/docker
+    - /var/lib/containerd
+
+# Membership of the docker group is root-equivalent while Docker runs.
+# Deleting the group also removes the admin user from it.
+- name: Remove the docker group
+  ansible.builtin.group:
+    name: docker
+    state: absent
