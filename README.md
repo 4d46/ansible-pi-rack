@@ -106,9 +106,9 @@ The fix is `make deps`. To proceed anyway, for example when deliberately trying 
 - `make inventory-diff`: Compare local inventory with the version in 1Password.
 
 ### Deployment
-- **Initial Bootstrap**: Run once on fresh Pis using password authentication:
+- **Initial Bootstrap**: Run once on fresh Pis using password authentication (needs `sshpass` on the control machine, e.g. `brew install sshpass`). Check the Pi's host key first (see [Host keys](#host-keys)):
   ```bash
-  make deploy-bootstrap
+  make deploy-bootstrap ARGS="--limit <newpi>"
   ```
 - **Standard Deploy**: Run for all subsequent updates (uses SSH keys):
   ```bash
@@ -118,6 +118,27 @@ The fix is `make deps`. To proceed anyway, for example when deliberately trying 
   ```bash
   make check
   ```
+
+#### Host keys
+Every run sends secrets to the Pis (the admin password hash, service credentials), so Ansible checks each Pi's SSH host key against `~/.ssh/known_hosts` before connecting. `ansible.cfg` uses `StrictHostKeyChecking=accept-new`, which is *trust on first use*:
+
+- **A host not yet in `known_hosts`** is added automatically on first contact.
+- **A host whose key has changed** stops the run with `REMOTE HOST IDENTIFICATION HAS CHANGED`. That is either a reimaged Pi or a different machine answering at its address, and only you can tell which.
+
+Trust on first use is only as good as that first contact, so check a new Pi's key before its first run. On the Pi's console (keyboard and screen, not over the network):
+```bash
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+and compare it with what the network sees, from the control machine:
+```bash
+ssh-keyscan -t ed25519 <pi-address> | ssh-keygen -lf -
+```
+
+**After reimaging a Pi** it has new host keys, so the run fails until the old entry is removed. Check the new key as above, then:
+```bash
+ssh-keygen -R <pi-address>
+```
+Use the address in `ansible_host`, since that is what Ansible connects to and what `known_hosts` records. If the key changed and you did *not* reimage the Pi, stop and find out why before removing anything.
 
 ### Container Versions
 Every container image is pinned to an explicit tag in `group_vars/pis/vars.yml` (`*_image_tag`) — never `:latest`. Compose only pulls an image when it is missing, so `:latest` silently freezes at whatever was first pulled.
