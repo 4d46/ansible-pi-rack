@@ -7,7 +7,7 @@ Ansible playbook to bootstrap and configure a Raspberry Pi homelab cluster. Desi
 - **OS Hardening**: Disables password authentication, root login, and configures passwordless sudo for the `admin` user. Onboard Bluetooth and Wi-Fi are disabled at boot (see [Onboard Radios](#onboard-radios-bluetooth--wi-fi)).
 - **K3s Ready**: Automatically enables `cpuset` and `memory` cgroups.
 - **Accurate Time**: chrony syncs to a LAN stratum-1 timeserver, cross-checked against NPL and the Debian pool (see [Time Synchronisation](#time-synchronisation)).
-- **Docker Engine**: Installs Docker CE with log rotation configured to prevent SD card wear.
+- **Docker Engine**: Installs Docker CE with log rotation configured to prevent SD card wear, on every Pi except k3s nodes (see [k3s Nodes](#k3s-nodes)).
 - **CI Integrated**: GitHub Actions workflow for automated linting.
 
 ## Prerequisites
@@ -274,6 +274,18 @@ After re-enabling Bluetooth, re-add the Bluetooth integration in Home Assistant 
 
 > **Safety check:** the playbook refuses to disable Wi-Fi on a host whose default route is over a `wl*` interface, so a Wi-Fi-connected Pi can't be stranded. Set `wifi_enabled: true` for that host, or move it to Ethernet first.
 
+### k3s Nodes
+Hosts in the `k3s_nodes` inventory group are for the k3s cluster, and run k3s **instead of** Docker. Servers (the control plane) go in its child group `k3s_servers`. See `inventory.yml.example`.
+
+**Why no Docker:** k3s brings its own container runtime (containerd), so Docker on the same host would be a second runtime with its own images, which `kubectl` and `crictl` can't see. Docker also sets the firewall's `FORWARD` policy to `DROP` when it starts, a known cause of broken pod traffic between nodes.
+
+**What the docker role does on a k3s node** (`roles/docker/tasks/remove.yml`):
+1. If Docker has **any** containers, running or stopped, it stops the play. Removing Docker deletes `/var/lib/docker`, so a host that runs services and was added to the group by mistake keeps its data.
+2. It purges the Docker packages, then removes Docker's apt source and signing key, `/etc/docker`, `/var/lib/docker`, Docker's `/var/lib/containerd`, and the `docker` group.
+3. It reboots, which clears Docker's firewall chains and the `DROP` policy, since nothing saves them.
+
+Each step does nothing once Docker is gone, so later deploys report no changes. **To undo**, take the host out of `k3s_nodes`: the next deploy installs Docker again. `make versions` skips k3s nodes, since they have no Docker.
+
 ### Time Synchronisation
 The `chrony` role replaces `systemd-timesyncd` (the two packages conflict, so installing chrony removes it). Sources, in order of preference:
 
@@ -302,7 +314,7 @@ To roll back to timesyncd: revert the change and run `sudo apt install systemd-t
 - `group_vars/pis/vault.yml.tpl`: Template for secret injection from 1Password.
 - `roles/common`: OS updates, hardening, cgroups, and user setup.
 - `roles/chrony`: Time synchronisation against the LAN timeserver, with NPL and the Debian pool as backups.
-- `roles/docker`: Docker repository and package installation.
+- `roles/docker`: Docker repository and package installation, or removal on k3s nodes.
 - `roles/elasticsearch`: Elasticsearch and Grafana PDC Agent deployment.
 - `roles/tailscale`: Tailscale subnet router and exit node configuration.
 - `roles/tls`: Let's Encrypt certificate issuance via Gandi DNS-01 (plus an RSA certificate for the Glow display's broker), with automatic renewal.

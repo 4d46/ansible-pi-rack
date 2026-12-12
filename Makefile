@@ -99,9 +99,10 @@ _inject:
 # Compare against the *_image_tag pins in group_vars/pis/vars.yml to spot drift.
 # Fixed column widths keep every host's lines aligned with each other.
 # {% raw %} stops Ansible treating Docker's Go-template braces as Jinja.
+# k3s nodes have no Docker, so they're left out ('pis:!k3s_nodes').
 ##@ Inspect
 versions: ## Running containers on each Pi, with image tag and digest
-	@ansible all -i $(INVENTORY) -b -m ansible.builtin.shell \
+	@ansible 'pis:!k3s_nodes' -i $(INVENTORY) -b -m ansible.builtin.shell \
 		-a 'docker ps --format "{% raw %}{{.Names}}|{{.Status}}{% endraw %}" \
 			| while IFS="|" read -r name status; do \
 				printf "%-28s  %-18s  %s\n" "$$name" "$$status" \
