@@ -1,0 +1,37 @@
+# {{ ansible_managed }}
+# Read by k3s at start. No secrets here: the join token is in token-file, so
+# this file can be shown in 'make check --diff'.
+
+# Embedded etcd rather than SQLite: the datastore production Kubernetes
+# uses, with built-in snapshots, and the path to a 3-server control plane.
+cluster-init: true
+token-file: {{ k3s_config_dir }}/token
+
+# The admin kubeconfig (/etc/rancher/k3s/k3s.yaml) is cluster-admin: root only.
+write-kubeconfig-mode: "0600"
+
+# Encrypt Secret objects in etcd (and so in snapshots) with a key kept on disk
+# outside etcd, so a copied snapshot alone doesn't reveal them.
+secrets-encryption: true
+
+# Kubelet fails rather than silently changing kernel settings; the role sets
+# the ones it needs in /etc/sysctl.d/90-kubelet.conf.
+protect-kernel-defaults: true
+
+# Pod traffic between nodes is encrypted and authenticated (WireGuard, UDP
+# 51820) instead of plain VXLAN, which anyone on the LAN could inject into.
+flannel-backend: wireguard-native
+
+etcd-snapshot-schedule-cron: "{{ k3s_etcd_snapshot_cron }}"
+etcd-snapshot-retention: {{ k3s_etcd_snapshot_retention }}
+
+kube-apiserver-arg:
+  # Pod Security Admission defaults (psa.yaml).
+  - "admission-control-config-file={{ k3s_config_dir }}/psa.yaml"
+  # Who did what, at Metadata level: no request or response bodies, so no
+  # Secret values in the log (audit-policy.yaml).
+  - "audit-policy-file={{ k3s_config_dir }}/audit-policy.yaml"
+  - "audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log"
+  - "audit-log-maxage={{ k3s_audit_log_maxage }}"
+  - "audit-log-maxbackup={{ k3s_audit_log_maxbackup }}"
+  - "audit-log-maxsize={{ k3s_audit_log_maxsize }}"

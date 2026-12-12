@@ -34,6 +34,9 @@
     - role: homeassistant
       when: inventory_hostname in groups['homeassistant_nodes']
 
+    - role: k3s
+      when: inventory_hostname in groups['k3s_nodes']
+
   post_tasks:
 
     - name: Flush all handlers

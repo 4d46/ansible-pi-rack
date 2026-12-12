@@ -1,0 +1,177 @@
+---
+# k3s server (control plane plus workloads) from the official installer, with
+# every download pinned by sha256 in group_vars/pis/vars.yml. The installer
+# writes upstream's systemd unit, the kubectl/crictl/ctr symlinks and
+# k3s-uninstall.sh; it is told not to download anything itself.
+
+- name: Require a supported k3s host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'aarch64'
+      - inventory_hostname in groups.get('k3s_servers', [])
+    fail_msg: >-
+      This role installs a k3s server on arm64 only. {{ inventory_hostname }}
+      is {{ ansible_facts['architecture'] }}, or isn't in k3s_servers (agents
+      aren't supported yet).
+    quiet: true
+
+- name: Require pinned k3s downloads
+  ansible.builtin.assert:
+    that:
+      - k3s_version is match('^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$')
+      - k3s_binary_sha256_arm64 is match('^[0-9a-f]{64}$')
+      - k3s_airgap_images_sha256_arm64 is match('^[0-9a-f]{64}$')
+      - k3s_install_script_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      k3s_version and the three k3s sha256 pins in group_vars/pis/vars.yml
+      must all be set (README "k3s Cluster", Upgrading).
+    quiet: true
+
+# Read before anything changes: whether k3s was already installed decides
+# whether a config change needs a restart (handlers/main.yml).
+- name: Check whether k3s is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/k3s.service
+  register: k3s_unit_before
+
+# protect-kernel-defaults makes kubelet fail instead of changing these
+# itself; these are the values it requires (k3s hardening guide).
+- name: Set kernel parameters kubelet requires
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-kubelet.conf
+    state: present
+    reload: true
+  loop:
+    - { name: vm.panic_on_oom, value: "0" }
+    - { name: vm.overcommit_memory, value: "1" }
+    - { name: kernel.panic, value: "10" }
+    - { name: kernel.panic_on_oops, value: "1" }
+
+- name: Create k3s directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ k3s_config_dir }}"
+    - "{{ k3s_images_dir }}"
+    - "{{ k3s_install_script | dirname }}"
+  register: k3s_dirs
+
+# The token joins nodes to the cluster and decrypts the bootstrap data in
+# etcd snapshots. Never logged or diffed, and never passed in the
+# environment: the installer copies K3S_* variables into a unit env file.
+- name: Write the k3s cluster token
+  ansible.builtin.copy:
+    content: "{{ k3s_token }}\n"
+    dest: "{{ k3s_config_dir }}/token"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart k3s
+
+- name: Write k3s configuration
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ k3s_config_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - config.yaml
+    - psa.yaml
+    - audit-policy.yaml
+  notify: Restart k3s
+
+# get_url checks each sha256 before moving the download into place, so a
+# mismatch fails here and leaves the installed file untouched; a file on disk
+# that already matches isn't downloaded again. In check mode on a host whose
+# directories don't exist yet (the task above only reports them), there is
+# nowhere to compare against, so the downloads are skipped: the directories'
+# change already shows that a first install would happen.
+- name: Download the k3s installer
+  when: not (ansible_check_mode and k3s_dirs is changed)
+  ansible.builtin.get_url:
+    url: "{{ k3s_install_script_url }}"
+    dest: "{{ k3s_install_script }}"
+    checksum: "sha256:{{ k3s_install_script_sha256 }}"
+    owner: root
+    group: root
+    mode: "0700"
+  register: k3s_installer_download
+
+- name: Download the k3s binary
+  when: not (ansible_check_mode and k3s_dirs is changed)
+  ansible.builtin.get_url:
+    url: "{{ k3s_release_url }}/k3s-arm64"
+    dest: /usr/local/bin/k3s
+    checksum: "sha256:{{ k3s_binary_sha256_arm64 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: k3s_binary_download
+
+# A fixed file name, so an upgrade replaces the previous bundle in place.
+- name: Download the k3s system image bundle
+  when: not (ansible_check_mode and k3s_dirs is changed)
+  ansible.builtin.get_url:
+    url: "{{ k3s_release_url }}/k3s-airgap-images-arm64.tar.zst"
+    dest: "{{ k3s_images_dir }}/k3s-airgap-images-arm64.tar.zst"
+    checksum: "sha256:{{ k3s_airgap_images_sha256_arm64 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: k3s_images_download
+
+# Runs only on a first install or when a pinned download changed. The binary
+# is already in place, so the installer's own before/after comparison would
+# see no change and skip the restart; FORCE_RESTART makes an upgrade take
+# effect. Only INSTALL_K3S_* variables are passed, none of which the
+# installer copies into the unit's env file.
+- name: Run the k3s installer
+  ansible.builtin.command:
+    argv: ["{{ k3s_install_script }}"]
+  environment:
+    INSTALL_K3S_SKIP_DOWNLOAD: "true"
+    INSTALL_K3S_EXEC: server
+    INSTALL_K3S_FORCE_RESTART: "true"
+  when: >-
+    not k3s_unit_before.stat.exists
+    or k3s_installer_download is changed
+    or k3s_binary_download is changed
+    or k3s_images_download is changed
+  changed_when: true
+
+- name: Ensure k3s is enabled and running
+  ansible.builtin.systemd:
+    name: k3s
+    enabled: true
+    state: started
+  when: not ansible_check_mode or k3s_unit_before.stat.exists
+
+# Apply any pending config restart now, so the readiness check below sees the
+# node as it will run.
+- name: Apply pending k3s restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the node to be Ready
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - get
+      - node
+      - "{{ ansible_facts['hostname'] }}"
+      - --output=jsonpath={.status.conditions[?(@.type=="Ready")].status}
+  register: k3s_node_ready
+  until: k3s_node_ready.stdout == 'True'
+  retries: 36
+  delay: 5
+  changed_when: false
+  when: not ansible_check_mode

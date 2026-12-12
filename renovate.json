@@ -14,5 +14,13 @@
         "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n[^:\\n]+:\\s*\"?(?<currentValue>[^\"@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\"?"
       ]
     }
+  ],
+  "packageRules": [
+    {
+      "description": "k3s versions look like v1.37.3+k3s1. Kubernetes must be upgraded one minor version at a time, so each minor gets its own PR. The three sha256 pins next to k3s_version must be updated by hand in the same PR (README 'k3s Cluster').",
+      "matchDepNames": ["k3s-io/k3s"],
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$",
+      "separateMultipleMinor": true
+    }
   ]
 }

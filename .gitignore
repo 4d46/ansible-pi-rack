@@ -11,3 +11,10 @@ __pycache__/
 !README.md
 # The review tool's system prompt is code, not notes.
 !scripts/review/*.md
+
+# k3s admin kubeconfigs are cluster-admin credentials (make kubeconfig keeps
+# them in 1Password and ~/.kube); never let one into the repo.
+*kubeconfig*
+!scripts/kubeconfig-rewrite
+!scripts/tests/test_kubeconfig_rewrite.py
+k3s.yaml
