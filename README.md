@@ -354,7 +354,9 @@ k9s                                     # terminal UI
 
 **Know what it is:** a cluster-admin **client certificate**. Kubernetes can't revoke a single certificate, so if it leaks, the only fix is rotating the cluster's CA (`k3s certificate rotate-ca`). Keep it out of shared machines and repositories (`.gitignore` blocks `*kubeconfig*` and `k3s.yaml` as a backstop).
 
-**macOS:** third-party CLIs such as Homebrew's `kubectl` and `k9s` can reach LAN addresses only if the app they run in (Terminal, iTerm, an IDE) has **Local Network** access (System Settings → Privacy & Security → Local Network). Without it they fail with `no route to host`, while `curl` and `ssh` still work.
+**macOS:** non-Apple programs, such as Homebrew's `kubectl`, `k9s` and `helm`, or any Python not shipped with macOS, can reach LAN addresses only if the terminal app they run in has **Local Network** access (System Settings → Privacy & Security → Local Network). Without it they fail with `no route to host`, while Apple's own `curl`, `ping` and `ssh` still work. That's why Ansible, which connects with `ssh`, is unaffected.
+- The first connection from a newly installed terminal app fails while macOS asks for the permission. Allow it, then try again.
+- Some terminals run shells under a helper process outside the app; iTerm's session-restoration helper, `iTermServer`, is one. macOS may treat the helper as the app, so programs can stay blocked even when the terminal is switched on in that list. Quick test: if `kubectl ... get --raw /version` gets `Unauthorized` in one terminal app and `no route to host` in another, that's the cause.
 
 #### Snapshots and restore
 ```bash
