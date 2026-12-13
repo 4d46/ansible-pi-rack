@@ -1,0 +1,9 @@
+---
+# Only for a k3s that was already running before this play: on a first
+# install the installer starts k3s with the new files, so a restart would
+# be redundant.
+- name: Restart k3s
+  ansible.builtin.systemd:
+    name: k3s
+    state: restarted
+  when: k3s_unit_before.stat.exists

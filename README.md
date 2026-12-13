@@ -5,9 +5,9 @@ Ansible playbook to bootstrap and configure a Raspberry Pi homelab cluster. Desi
 ## Features
 - **Secure by Design**: Secrets and network details are never committed. They are injected at runtime via 1Password CLI (`op`).
 - **OS Hardening**: Disables password authentication, root login, and configures passwordless sudo for the `admin` user. Onboard Bluetooth and Wi-Fi are disabled at boot (see [Onboard Radios](#onboard-radios-bluetooth--wi-fi)).
-- **K3s Ready**: Automatically enables `cpuset` and `memory` cgroups.
+- **k3s Cluster**: A hardened k3s server on hosts in `k3s_servers`. Every download is pinned by sha256, system images come from a checksummed bundle, and secrets are encrypted at rest. Includes audit logging, Pod Security Admission, WireGuard between nodes and etcd snapshots (see [k3s Cluster](#k3s-cluster)). The `cpuset` and `memory` cgroups are enabled on every Pi.
 - **Accurate Time**: chrony syncs to a LAN stratum-1 timeserver, cross-checked against NPL and the Debian pool (see [Time Synchronisation](#time-synchronisation)).
-- **Docker Engine**: Installs Docker CE with log rotation configured to prevent SD card wear, on every Pi except k3s nodes (see [k3s Nodes](#k3s-nodes)).
+- **Docker Engine**: Installs Docker CE with log rotation configured to prevent SD card wear, on every Pi except k3s nodes (see [k3s Cluster](#k3s-cluster)).
 - **CI Integrated**: GitHub Actions workflow for automated linting.
 
 ## Prerequisites
@@ -32,7 +32,10 @@ Create an item in 1Password named **`System Credentials/PiRack`** with the follo
 | `gandi-livedns-token` | Gandi LiveDNS API token, for certbot DNS-01 challenges |
 | `hostname-fqdn` | Fully-qualified domain name for the Let's Encrypt TLS certificate |
 | `letsencrypt-email` | Contact email for Let's Encrypt certificate expiry/registration notices |
+| `k3s-token` | k3s cluster token (password field: generate it in 1Password, 64 letters and digits). Joins nodes and is needed to restore an etcd snapshot, so this is its only lasting copy |
 | `inventory` | (Text field) The contents of your `inventory.yml` |
+
+`make kubeconfig` also creates a separate **document** item, `pi-rack kubeconfig`, in the same vault (see [k3s Cluster](#k3s-cluster)).
 
 ### 2. Local Configuration
 1. Copy the example inventory:
@@ -295,10 +298,95 @@ After re-enabling Bluetooth, re-add the Bluetooth integration in Home Assistant 
 
 > **Safety check:** the playbook refuses to disable Wi-Fi on a host whose default route is over a `wl*` interface, so a Wi-Fi-connected Pi can't be stranded. Set `wifi_enabled: true` for that host, or move it to Ethernet first.
 
-### k3s Nodes
-Hosts in the `k3s_nodes` inventory group are for the k3s cluster, and run k3s **instead of** Docker. Servers (the control plane) go in its child group `k3s_servers`. See `inventory.yml.example`.
+### k3s Cluster
+Hosts in the `k3s_nodes` inventory group are for the k3s cluster, and run k3s **instead of** Docker. Servers (the control plane, which also runs workloads) go in its child group `k3s_servers`. See `inventory.yml.example`. Only a single server is supported so far; agents are not.
 
-**Why no Docker:** k3s brings its own container runtime (containerd), so Docker on the same host would be a second runtime with its own images, which `kubectl` and `crictl` can't see. Docker also sets the firewall's `FORWARD` policy to `DROP` when it starts, a known cause of broken pod traffic between nodes.
+#### What gets installed
+`roles/k3s` uses k3s's **official installer**, but never lets it download anything. Instead, the role downloads three files from the k3s release, each checked against a sha256 pinned in `group_vars/pis/vars.yml` before it is moved into place:
+
+| File | From | Pinned as |
+| :--- | :--- | :--- |
+| `install.sh` | the release tag in the k3s repo (not `get.k3s.io`, which serves whatever is on the main branch) | `k3s_install_script_sha256` |
+| `k3s-arm64` | release asset | `k3s_binary_sha256_arm64` |
+| `k3s-airgap-images-arm64.tar.zst` | release asset | `k3s_airgap_images_sha256_arm64` |
+
+The installer then runs with `INSTALL_K3S_SKIP_DOWNLOAD=true`. It writes upstream's systemd unit, the `kubectl`/`crictl`/`ctr` links and `k3s-uninstall.sh`, and starts k3s. It runs only on a first install or when one of the three files changes, so a routine deploy never restarts k3s. A config change restarts k3s through a handler.
+
+The **image bundle** matters because k3s's own system images (Traefik, CoreDNS, metrics-server and others) are otherwise pulled from Docker Hub **by tag**, which this repo doesn't allow for anything else. k3s imports the bundle when it starts, so those images come from the checksummed file, and the node makes no registry pulls for them.
+
+#### Configuration and why
+`/etc/rancher/k3s/config.yaml` (from `roles/k3s/templates/config.yaml.j2`, mode 0600):
+
+| Setting | Why |
+| :--- | :--- |
+| `cluster-init: true` | Embedded **etcd** instead of SQLite: the datastore production Kubernetes uses, with built-in snapshots and a path to a 3-server control plane. etcd needs a majority of servers up, so go from 1 server to 3, never 2. |
+| `token-file` | The cluster token comes from 1Password (`k3s-token`) into `/etc/rancher/k3s/token` (0600). It's never in the environment (the installer copies `K3S_*` variables into the unit's env file), never logged, and never shown in `--diff`. |
+| `write-kubeconfig-mode: "0600"` | The admin kubeconfig on the node is cluster-admin, so only root can read it. |
+| `secrets-encryption: true` | Secrets are encrypted in etcd, and so in snapshots too. Check with `sudo k3s secrets-encrypt status`. |
+| `protect-kernel-defaults: true` | kubelet refuses to start rather than silently change kernel settings. The role sets the four it needs in `/etc/sysctl.d/90-kubelet.conf` (from the k3s hardening guide). |
+| `flannel-backend: wireguard-native` | Pod traffic between nodes is encrypted and authenticated. Plain VXLAN (the default) accepts packets from anyone on the LAN. Chosen from day one, because changing it on a running cluster is disruptive. |
+| `etcd-snapshot-*` | Snapshots every 12 hours, keeping 5, in `/var/lib/rancher/k3s/server/db/snapshots` (0700). |
+| Pod Security Admission (`psa.yaml`) | Namespaces without their own labels **enforce** `baseline`, which rejects privileged pods and host access, and **warn** and **audit** at `restricted`. `kube-system` is exempt. |
+| Audit log (`audit-policy.yaml`) | Who did what, at **Metadata** level: no request or response bodies, so no Secret values. Lease renewals and health checks are left out. Written to `/var/lib/rancher/k3s/server/logs/audit.log` (0600), rotated at 100 MB, keeping 10 files for up to 30 days. |
+
+Swap (Raspberry Pi OS's zram) can stay on: k3s runs kubelet with `FailSwapOn=false`, and pods don't use swap.
+
+`k3s check-config` reports `CONFIG_IP_NF_FILTER`, `CONFIG_IP_NF_NAT` and `CONFIG_IP_NF_TARGET_MASQUERADE` as missing. Raspberry Pi OS (trixie) builds its kernel with nftables only, and k3s uses the host's nftables-backed `iptables`, so those legacy options aren't needed. Pod, Service and Ingress traffic was tested end to end.
+
+#### Ports
+| Port | Used by | Access |
+| :--- | :--- | :--- |
+| 6443/tcp | Kubernetes API | Client certificate or token required (anonymous requests get 401) |
+| 10250/tcp | kubelet | Authenticated |
+| 2379-2380/tcp | etcd (client, peer) | TLS with a client certificate required |
+| 51820/udp | WireGuard between nodes | WireGuard keys |
+| 80, 443/tcp | Traefik ingress (via ServiceLB) | Whatever each Ingress exposes; returns 404 for unrouted paths |
+| 30000-32767/tcp | NodePort Services | Only if one is created |
+
+#### Using the cluster
+```bash
+make kubeconfig                         # fetch, save to 1Password, write ~/.kube/pi-rack.yaml (0600)
+export KUBECONFIG=~/.kube/pi-rack.yaml
+kubectl get nodes
+k9s                                     # terminal UI
+```
+`make kubeconfig` fetches the admin kubeconfig over SSH into a private temporary directory, which is removed however the recipe ends. `scripts/kubeconfig-rewrite` points it at the server's address and renames it `pi-rack`. The target then checks it against the API and stores it as the 1Password document `pi-rack kubeconfig`, which is the source of truth, plus the local copy. It's never printed. `make kubeconfig-pull` restores the local copy from 1Password, for example on a rebuilt Mac.
+
+**Know what it is:** a cluster-admin **client certificate**. Kubernetes can't revoke a single certificate, so if it leaks, the only fix is rotating the cluster's CA (`k3s certificate rotate-ca`). Keep it out of shared machines and repositories (`.gitignore` blocks `*kubeconfig*` and `k3s.yaml` as a backstop).
+
+**macOS:** non-Apple programs, such as Homebrew's `kubectl`, `k9s` and `helm`, or any Python not shipped with macOS, can reach LAN addresses only if the terminal app they run in has **Local Network** access (System Settings → Privacy & Security → Local Network). Without it they fail with `no route to host`, while Apple's own `curl`, `ping` and `ssh` still work. That's why Ansible, which connects with `ssh`, is unaffected.
+- The first connection from a newly installed terminal app fails while macOS asks for the permission. Allow it, then try again.
+- Some terminals run shells under a helper process outside the app; iTerm's session-restoration helper, `iTermServer`, is one. macOS may treat the helper as the app, so programs can stay blocked even when the terminal is switched on in that list. Quick test: if `kubectl ... get --raw /version` gets `Unauthorized` in one terminal app and `no route to host` in another, that's the cause.
+
+#### Snapshots and restore
+```bash
+sudo k3s etcd-snapshot save --name before-change   # on the server, before anything risky
+sudo k3s etcd-snapshot ls
+```
+Restoring (`k3s server --cluster-reset --cluster-reset-restore-path=<snapshot>`) needs the **same token** the snapshot was taken with, which is why `k3s-token` lives in 1Password. Snapshots are stored on the node only, so a lost SSD loses them too. Copying them off the node, encrypted at the destination, is future work.
+
+#### Upgrading k3s
+Renovate opens a PR when a new k3s release is published, one minor version at a time (Kubernetes doesn't support skipping minors). It can only change `k3s_version`, so the PR fails closed: the deploy stops at the first download whose checksum doesn't match. To finish it:
+1. Read the release notes, and the changes to the installer between the two tags: `https://github.com/k3s-io/k3s/compare/<old>...<new>` (filter to `install.sh`).
+2. Get the three sha256 values **three ways** and check they agree:
+   ```bash
+   V='v1.37.4+k3s1'
+   gh release download "$V" -R k3s-io/k3s -p k3s-arm64 -p k3s-airgap-images-arm64.tar.zst -p sha256sum-arm64.txt
+   curl -fsSLO "https://raw.githubusercontent.com/k3s-io/k3s/${V/+/%2B}/install.sh"
+   curl -fsSLO "https://raw.githubusercontent.com/k3s-io/k3s/${V/+/%2B}/install.sh.sha256sum"
+   shasum -a 256 k3s-arm64 k3s-airgap-images-arm64.tar.zst install.sh   # 1. computed locally
+   cat sha256sum-arm64.txt install.sh.sha256sum                         # 2. published by k3s
+   gh api "repos/k3s-io/k3s/releases/tags/$V" --jq '.assets[] | "\(.digest) \(.name)"'   # 3. GitHub's record (release assets)
+   ```
+3. Put the three values in `group_vars/pis/vars.yml` on the Renovate branch, then merge.
+4. On the server, `sudo k3s etcd-snapshot save --name pre-upgrade`, then `make deploy`. The changed files re-run the installer, which restarts k3s on the new binary.
+
+#### Uninstalling
+`sudo /usr/local/bin/k3s-uninstall.sh` on the node removes k3s and its data, including the snapshots, so copy any you want first. Taking the host out of `k3s_nodes` (and the role with it) installs Docker again on the next deploy.
+
+#### Docker on k3s nodes
+
+**Why there's no Docker:** k3s brings its own container runtime (containerd), so Docker on the same host would be a second runtime with its own images, which `kubectl` and `crictl` can't see. Docker also sets the firewall's `FORWARD` policy to `DROP` when it starts, a known cause of broken pod traffic between nodes.
 
 **What the docker role does on a k3s node** (`roles/docker/tasks/remove.yml`):
 1. If Docker has **any** containers, running or stopped, it stops the play. Removing Docker deletes `/var/lib/docker`, so a host that runs services and was added to the group by mistake keeps its data.
@@ -336,6 +424,8 @@ To roll back to timesyncd: revert the change and run `sudo apt install systemd-t
 - `roles/common`: OS updates, hardening, cgroups, and user setup.
 - `roles/chrony`: Time synchronisation against the LAN timeserver, with NPL and the Debian pool as backups.
 - `roles/docker`: Docker repository and package installation, or removal on k3s nodes.
+- `roles/k3s`: k3s server from the pinned official installer, binary and system image bundle, with its hardening config.
+- `scripts/kubeconfig-rewrite`: Points the k3s admin kubeconfig at the server, for `make kubeconfig`.
 - `roles/elasticsearch`: Elasticsearch and Grafana PDC Agent deployment.
 - `roles/tailscale`: Tailscale subnet router and exit node configuration.
 - `roles/tls`: Let's Encrypt certificate issuance via Gandi DNS-01 (plus an RSA certificate for the Glow display's broker), with automatic renewal.

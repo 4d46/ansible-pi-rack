@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+# Pod Security Admission: the cluster-wide default for namespaces without
+# their own pod-security.kubernetes.io labels.
+#   enforce baseline   - pods that need host access or privileges are rejected
+#   warn/audit restricted - pods that miss the stricter profile are allowed,
+#                        but kubectl prints a warning and the audit log notes it
+# kube-system runs k3s's own components, some of which need host access.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: PodSecurity
+    configuration:
+      apiVersion: pod-security.admission.config.k8s.io/v1
+      kind: PodSecurityConfiguration
+      defaults:
+        enforce: baseline
+        enforce-version: latest
+        audit: restricted
+        audit-version: latest
+        warn: restricted
+        warn-version: latest
+      exemptions:
+        usernames: []
+        runtimeClasses: []
+        namespaces: [kube-system]
