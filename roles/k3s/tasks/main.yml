@@ -27,6 +27,15 @@
       must all be set (README "k3s Cluster", Upgrading).
     quiet: true
 
+# k3s programs pod and Service networking through the host's iptables
+# (nftables-backed on trixie). It is only here as a dependency of
+# network-manager, so roles/common's autoremove would take it if that ever
+# changed. Installing it by name marks it as wanted.
+- name: Install iptables for k3s
+  ansible.builtin.apt:
+    name: iptables
+    state: present
+
 # Read before anything changes: whether k3s was already installed decides
 # whether a config change needs a restart (handlers/main.yml).
 - name: Check whether k3s is installed

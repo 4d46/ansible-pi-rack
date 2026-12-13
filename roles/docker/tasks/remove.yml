@@ -28,8 +28,9 @@
     quiet: true
   when: docker_binary.stat.exists
 
-# The packages' own removal scripts stop docker and containerd. No autoremove:
-# it would also take dependencies such as iptables that other software uses.
+# The packages' own removal scripts stop docker and containerd. Dependencies
+# left behind (such as pigz) are cleared by the autoremove in roles/common
+# on the next deploy.
 - name: Purge Docker packages
   ansible.builtin.apt:
     name:
