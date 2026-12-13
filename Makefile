@@ -21,7 +21,7 @@ WITH_REMOTE_INVENTORY := remote=$$(mktemp) && trap 'rm -f "$$remote"' EXIT INT T
 	op read "$(INVENTORY_REF)" > "$$remote" &&
 
 .PHONY: help deploy deploy-bootstrap check clean lint test deps deps-check lock versions upgrades upgrade-review \
-	inventory-push inventory-pull inventory-diff _inventory_check _inject
+	inventory-push inventory-pull inventory-diff kubeconfig kubeconfig-pull _inventory_check _inject
 
 # Plain 'make' lists the targets. Without this the first target in the file
 # would run, which used to be deploy.
@@ -99,9 +99,10 @@ _inject:
 # Compare against the *_image_tag pins in group_vars/pis/vars.yml to spot drift.
 # Fixed column widths keep every host's lines aligned with each other.
 # {% raw %} stops Ansible treating Docker's Go-template braces as Jinja.
+# k3s nodes have no Docker, so they're left out ('pis:!k3s_nodes').
 ##@ Inspect
 versions: ## Running containers on each Pi, with image tag and digest
-	@ansible all -i $(INVENTORY) -b -m ansible.builtin.shell \
+	@ansible 'pis:!k3s_nodes' -i $(INVENTORY) -b -m ansible.builtin.shell \
 		-a 'docker ps --format "{% raw %}{{.Names}}|{{.Status}}{% endraw %}" \
 			| while IFS="|" read -r name status; do \
 				printf "%-28s  %-18s  %s\n" "$$name" "$$status" \
@@ -118,6 +119,52 @@ upgrades: ## Open Renovate/Dependabot PRs and their version changes
 upgrade-review: ## AI risk review of one upgrade PR (PR=<number>)
 	@test -n "$(PR)" || { echo "Usage: make upgrade-review PR=<number>   (find numbers with: make upgrades)"; exit 2; }
 	@scripts/upgrades review $(PR) $(ARGS)
+
+##@ k3s
+# The k3s admin kubeconfig is a cluster-admin client certificate, and
+# Kubernetes can't revoke one certificate (only rotate the whole cluster CA).
+# So it is never printed or put in the repo: it is fetched over SSH into a
+# private temp directory (umask 077, removed however the recipe ends),
+# rewritten to point at the server (scripts/kubeconfig-rewrite), checked
+# against the API, then stored in 1Password as the source of truth and copied
+# to $(KUBECONFIG_LOCAL) (0600) for kubectl and k9s.
+KUBECONFIG_LOCAL := $(HOME)/.kube/pi-rack.yaml
+KUBECONFIG_NAME  := pi-rack
+KUBECONFIG_ITEM  := pi-rack kubeconfig
+KUBECONFIG_VAULT := System Credentials
+
+# Prefix: a private temp dir "$$tmp", removed on every exit path.
+WITH_PRIVATE_TMP := set -eu; umask 077; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT INT TERM;
+
+kubeconfig: _inventory_check ## Fetch the k3s admin kubeconfig into 1Password and ~/.kube/pi-rack.yaml
+	@$(WITH_PRIVATE_TMP) \
+	set -- $$(ansible-inventory -i $(INVENTORY) --list | python3 -I -c 'import json,sys; d=json.load(sys.stdin); h=d["k3s_servers"]["hosts"][0]; print(h, d["_meta"]["hostvars"][h]["ansible_host"])'); \
+	[ $$# -eq 2 ] || { echo "No k3s server with an ansible_host in $(INVENTORY) (group k3s_servers)."; exit 1; }; \
+	host=$$1; addr=$$2; \
+	ansible "$$host" -i $(INVENTORY) -b -m ansible.builtin.fetch \
+		-a "src=/etc/rancher/k3s/k3s.yaml dest=$$tmp/k3s.yaml flat=true" > "$$tmp/fetch.log" 2>&1 \
+		|| { echo "Couldn't fetch the kubeconfig from $$host:"; grep -E 'msg|UNREACHABLE|FAILED' "$$tmp/fetch.log"; exit 1; }; \
+	scripts/kubeconfig-rewrite "$$tmp/k3s.yaml" "$$tmp/$(KUBECONFIG_NAME).yaml" "$$addr" $(KUBECONFIG_NAME); \
+	kubectl --kubeconfig "$$tmp/$(KUBECONFIG_NAME).yaml" get --raw /readyz > /dev/null \
+		|| { echo "The rewritten kubeconfig can't reach the API server at $$addr; not saving it."; exit 1; }; \
+	if op item get "$(KUBECONFIG_ITEM)" --vault "$(KUBECONFIG_VAULT)" > /dev/null 2>&1; then \
+		op document edit "$(KUBECONFIG_ITEM)" "$$tmp/$(KUBECONFIG_NAME).yaml" --vault "$(KUBECONFIG_VAULT)" > /dev/null; \
+	else \
+		op document create "$$tmp/$(KUBECONFIG_NAME).yaml" --title "$(KUBECONFIG_ITEM)" \
+			--vault "$(KUBECONFIG_VAULT)" --file-name $(KUBECONFIG_NAME).yaml > /dev/null; \
+	fi; \
+	mkdir -p -m 700 "$(dir $(KUBECONFIG_LOCAL))"; \
+	install -m 600 "$$tmp/$(KUBECONFIG_NAME).yaml" "$(KUBECONFIG_LOCAL)"; \
+	echo "Saved to 1Password ($(KUBECONFIG_VAULT)/$(KUBECONFIG_ITEM)) and $(KUBECONFIG_LOCAL)."; \
+	echo "Use it with: export KUBECONFIG=$(KUBECONFIG_LOCAL)"
+
+# Restore the local copy from 1Password, e.g. on a rebuilt Mac.
+kubeconfig-pull: ## Restore ~/.kube/pi-rack.yaml from the 1Password copy
+	@$(WITH_PRIVATE_TMP) \
+	op document get "$(KUBECONFIG_ITEM)" --vault "$(KUBECONFIG_VAULT)" --out-file "$$tmp/$(KUBECONFIG_NAME).yaml" > /dev/null; \
+	mkdir -p -m 700 "$(dir $(KUBECONFIG_LOCAL))"; \
+	install -m 600 "$$tmp/$(KUBECONFIG_NAME).yaml" "$(KUBECONFIG_LOCAL)"; \
+	echo "Restored $(KUBECONFIG_LOCAL) from 1Password."
 
 # Python packages first: ansible-galaxy comes from them. --require-hashes makes
 # pip refuse any file whose SHA-256 doesn't match the lock.

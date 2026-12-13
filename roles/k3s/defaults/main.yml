@@ -1,0 +1,24 @@
+---
+# The version and the sha256 of each download are pinned in
+# group_vars/pis/vars.yml, where Renovate watches the version.
+
+k3s_config_dir: /etc/rancher/k3s
+# k3s imports every image archive in this directory when it starts, so the
+# system images (Traefik, CoreDNS, ...) come from the checksummed bundle
+# instead of being pulled from Docker Hub by tag.
+k3s_images_dir: /var/lib/rancher/k3s/agent/images
+k3s_install_script: /usr/local/lib/k3s/install.sh
+
+# GitHub release assets for k3s_version. The '+' in versions such as
+# v1.37.3+k3s1 must be escaped in URLs.
+k3s_release_url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}"
+k3s_install_script_url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+
+# Built-in etcd snapshots, kept on the node (/var/lib/rancher/k3s/server/db/snapshots).
+k3s_etcd_snapshot_cron: "0 */12 * * *"
+k3s_etcd_snapshot_retention: 5
+
+# Kubernetes API audit log, rotated by the API server itself.
+k3s_audit_log_maxage: 30      # days
+k3s_audit_log_maxbackup: 10   # files
+k3s_audit_log_maxsize: 100    # MB per file

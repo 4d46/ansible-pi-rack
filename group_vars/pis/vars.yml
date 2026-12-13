@@ -23,6 +23,11 @@ tailscale_extra_args: "--advertise-exit-node"
 # This is disabled automatically during 'make deploy-bootstrap'.
 ssh_enforce_hardening: true
 
+# Docker runs on every Pi except the k3s nodes, which use k3s's own
+# containerd (see roles/docker/tasks/main.yml). Membership of the k3s_nodes
+# inventory group is the switch: no per-host setting to keep in step.
+docker_present: "{{ inventory_hostname not in groups['k3s_nodes'] }}"
+
 # Onboard radios: the rack is wired, so keep the attack surface down. Flipping
 # either back to true and re-running the playbook restores it (with a reboot).
 # Override per host in inventory.yml if one Pi needs a radio (see README).
@@ -55,6 +60,10 @@ octopus_electricity_tariff_code: "{{ vault_octopus_electricity_tariff_code }}"
 octopus_gas_tariff_code: "{{ vault_octopus_gas_tariff_code }}"
 octopus_payment_method: "{{ vault_octopus_payment_method }}"
 
+# k3s cluster join token (roles/k3s). Also needed to restore an etcd
+# snapshot, so it must outlive the nodes: 1Password is its only copy.
+k3s_token: "{{ vault_k3s_token }}"
+
 # Container image tags
 # Every image is pinned here so git records exactly what runs on the rack.
 # Pins are "tag@sha256:digest": the tag is for humans, the digest is what Docker
@@ -80,3 +89,16 @@ tailscale_image_tag: "v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb1
 
 # renovate: datasource=docker depName=eclipse-mosquitto
 mosquitto_image_tag: "2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
+
+# k3s (roles/k3s). Renovate opens a PR when a new release is published, but
+# it can only change the version: the three sha256 pins below must then be
+# updated in the same PR, or the deploy stops at the first download whose
+# checksum doesn't match. README "k3s Cluster" has the steps.
+# renovate: datasource=github-releases depName=k3s-io/k3s
+k3s_version: "v1.37.3+k3s1"
+# k3s-arm64 and k3s-airgap-images-arm64.tar.zst: release assets, listed in
+# the release's sha256sum-arm64.txt. install.sh: the file at the release tag,
+# matching the tag's install.sh.sha256sum.
+k3s_binary_sha256_arm64: "7bbdc4f00188922273a26ab6309a9faa5ae197bd9665a2c30f9449a51693af84"
+k3s_airgap_images_sha256_arm64: "d1f97e2557ce29a9a0260482549068d1e07e5bb9c3061bca8e72b38174087f84"
+k3s_install_script_sha256: "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"

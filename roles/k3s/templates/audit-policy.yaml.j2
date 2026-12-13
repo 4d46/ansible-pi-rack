@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# Kubernetes API audit policy. The first matching rule wins.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+# Log each request once, when the response starts, not also on receipt.
+omitStages:
+  - RequestReceived
+rules:
+  # Nodes and controllers renew their leases every few seconds; logging those
+  # would bury everything else.
+  - level: None
+    verbs: [get, update]
+    resources:
+      - group: coordination.k8s.io
+        resources: [leases]
+  # Health checks.
+  - level: None
+    nonResourceURLs: [/healthz*, /livez*, /readyz*, /version]
+  # Everything else: who, what, when and the result, but never the request or
+  # response body, which for Secrets would be the secret itself.
+  - level: Metadata

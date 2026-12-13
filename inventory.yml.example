@@ -15,6 +15,9 @@ all:
           # it appears in the MQTT topics (12 hex characters, upper case).
           glow_device_ip: 192.168.1.60
           glow_device_id: 0123456789AB
+        pi03:
+          ansible_host: 192.168.1.52
+          ansible_user: admin
 
     # Functional Alias Groups
     elasticsearch_nodes:
@@ -34,3 +37,12 @@ all:
         pi02:
 
 
+
+    # k3s cluster. Every host in here runs k3s instead of Docker: the docker
+    # role removes Docker from it (refusing if it has any containers), and
+    # taking the host out of this group installs Docker again.
+    k3s_nodes:
+      children:
+        k3s_servers:
+          hosts:
+            pi03:
