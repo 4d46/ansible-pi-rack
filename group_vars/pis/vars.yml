@@ -95,7 +95,7 @@ mosquitto_image_tag: "2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb
 # updated in the same PR, or the deploy stops at the first download whose
 # checksum doesn't match. README "k3s Cluster" has the steps.
 # renovate: datasource=github-releases depName=k3s-io/k3s
-k3s_version: "v1.37.3+k3s1"
+k3s_version: "v1.37.4+k3s1"
 # k3s-arm64 and k3s-airgap-images-arm64.tar.zst: release assets, listed in
 # the release's sha256sum-arm64.txt. install.sh: the file at the release tag,
 # matching the tag's install.sh.sha256sum.
