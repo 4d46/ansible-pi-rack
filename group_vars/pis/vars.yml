@@ -85,7 +85,7 @@ es_image_tag: "8.19.26@sha256:d71769f4e1145dca3794a04ddcd67e12f1299048b3232025e5
 grafana_pdc_image_tag: "0.0.72@sha256:c457095a77f4272c255d7a1c267283621d88ca32bfbd29172ab1f12daa8e8d53"
 
 # renovate: datasource=docker depName=tailscale/tailscale
-tailscale_image_tag: "v1.106.5@sha256:9119cc18a8d35d208f30dab95072c4311516c05f2419bc58b6f380008d10b387"
+tailscale_image_tag: "v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45"
 
 # renovate: datasource=docker depName=eclipse-mosquitto
 mosquitto_image_tag: "2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
